@@ -1,7 +1,8 @@
 # edi-order-saga
 
 Retailers send purchase orders as EDI files. Every order gets an answer file that says yes or no, only the broken
-orders in a file are refused, and one command proves that nothing was lost and nothing was done twice.
+orders in a file are refused, and one command proves that nothing was lost and nothing was done twice. A file that
+cannot be read at all is refused as a whole, with an answer that says so.
 
 Three small Java services do the work. They share no database and talk only through Kafka. All companies and orders in
 this repository are made up.
@@ -17,7 +18,11 @@ You need Docker with Compose, and bash. Nothing else has to be installed.
 ```
 
 `./demo status` shows the numbers, `./demo show NORTHLINE PO-1-00040` what happened to one order, and `./demo down`
-removes everything again. `./demo help` lists the rest.
+removes everything again, except the images it has built; `./demo down --images` removes those too. `./demo help` lists
+the rest.
+
+To send a file of your own, write it into `data/inbox/NORTHLINE` under another name, for example `orders.edi.tmp`, and
+rename it to `orders.edi` when it is complete. The gateway leaves names alone that do not end with `.edi`.
 
 ## How an order travels
 
@@ -45,6 +50,8 @@ removes everything again. `./demo help` lists the rest.
 
 - A service saves its change, its outgoing messages and the id of the message it handled in one database transaction.
   A separate loop sends the saved messages to Kafka.
+- A file is moved out of the inbox before it is read. So the file in the archive is the one that was read, also when the
+  retailer writes a new one under the same name.
 - Kafka is told "done" only after that transaction. If a service dies halfway, the message comes again, and the
   remembered id makes the repeat harmless.
 - Commands say "set the reservation to 10", not "take 10 more", and carry a version.
@@ -53,7 +60,8 @@ removes everything again. `./demo help` lists the rest.
 - An accepted order without an answer file after 10 minutes is logged as an error, wherever it is stuck.
 
 `./demo reconcile` checks the result from the outside. It counts messages in the archived files, orders and stock in the
-three databases, and answers in the outbox folders, and exits with 1 when any two do not agree.
+three databases, and answers in the outbox folders, checks that every archived file is the one that was read, and exits
+with 1 when any two do not agree.
 
 ## Break it
 
