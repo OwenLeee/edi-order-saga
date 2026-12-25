@@ -19,9 +19,6 @@ You need Docker with Compose, and bash. Nothing else has to be installed.
 `./demo status` shows the numbers, `./demo show NORTHLINE PO-1-00040` what happened to one order, and `./demo down`
 removes everything again. `./demo help` lists the rest.
 
-**One part is not written yet:** the two classes that reserve stock. Orders are taken in and opened, but they do not
-end, and `reconcile` says so.
-
 ## How an order travels
 
 ```
@@ -92,15 +89,10 @@ export DOCKER_HOST="$(docker context inspect -f '{{.Endpoints.docker.Host}}')"
 The tests use a real PostgreSQL and a real Kafka in containers, not imitations. The second line is only needed when your
 Docker does not listen on `/var/run/docker.sock`.
 
-The 17 tests for that part are left out of `verify` until it is written. To run them:
-
-```
-./mvnw -pl inventory -am verify -DexcludedGroups=
-```
-
 ## Who wrote what
 
 AI agents wrote the code, the tests and the documents. Owen Lee decided what to build and how the parts work together.
+The decisions that shaped the project are in [docs/adr](docs/adr).
 
 ## License
 
