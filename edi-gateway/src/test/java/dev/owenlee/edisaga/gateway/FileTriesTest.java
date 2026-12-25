@@ -2,6 +2,7 @@ package dev.owenlee.edisaga.gateway;
 
 import static dev.owenlee.edisaga.edi.RetailerProfile.NORTHLINE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.nio.charset.StandardCharsets;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.TransactionSystemException;
 
 /** What happens to a file after the gateway has stopped while it read it. */
 @ExtendWith(OutputCaptureExtension.class)
@@ -91,6 +94,22 @@ class FileTriesTest extends GatewayFixture {
     assertThat(receiveWaiting()).isZero();
 
     assertThat(count("file_try")).isZero();
+  }
+
+  /** PostgreSQL is back a moment after a crash, so the row could be taken away. But the file may be the reason. */
+  @Test
+  void aTryThatTheDatabaseEndedIsRemembered() {
+    for (RuntimeException gone : List.of(new DataAccessResourceFailureException("the connection was closed"),
+        new TransactionSystemException("the rollback failed"))) {
+      String file = gone.getClass().getSimpleName();
+
+      assertThatThrownBy(() -> tries.read(file, false, () -> {
+        throw gone;
+      })).isSameAs(gone);
+
+      assertThat(tries.stopped()).containsKey(file);
+      assertThat(tries.stopped().get(file).tries()).isEqualTo(1);
+    }
   }
 
   @Test

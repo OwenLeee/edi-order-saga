@@ -25,9 +25,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
-import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.dao.RecoverableDataAccessException;
-import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.TransactionException;
 
@@ -54,7 +51,7 @@ class FileReceiver {
   private final Set<Waiting> complained = ConcurrentHashMap.newKeySet();
   /** Files that were read and could not be moved to the archive yet. */
   private final Map<Waiting, FileIntake.Receipt> read = new ConcurrentHashMap<>();
-  /** Stops that are in the log already. Hardly ever more than a few, because most of them end this program. */
+  /** Stops that are in the log already. Few, because the pauses between them grow. */
   private final Set<FileTries.Stopped> reported = ConcurrentHashMap.newKeySet();
   private final AtomicLong lastMoved = new AtomicLong();
 
@@ -91,28 +88,34 @@ class FileReceiver {
   }
 
   private int read(RetailerProfile retailer, List<Waiting> working) {
-    int received = 0;
+    Map<String, FileTries.Stopped> stopped;
     try {
-      Map<String, FileTries.Stopped> stopped = tries.stopped();
-      for (Waiting file : inTurn(working, stopped)) {
-        try {
-          // Read before, when only the move failed? Then only the move is tried again.
-          if (!read.containsKey(file)) {
-            read.put(file, tries.read(file.name(), stopped.containsKey(file.name()),
-                () -> intake.takeIn(retailer, file.path(), originalName(file))));
-          }
-          archive(retailer, file.path(), read.get(file));
-          received++;
-        } catch (DataAccessResourceFailureException | TransientDataAccessException | RecoverableDataAccessException
-                 | TransactionException e) {
-          throw e;
-        } catch (Throwable e) {      // an Error too: whatever is wrong with this file, the next one may be fine
-          complainOnce(file, "cannot be finished, it is tried again", e);
-        }
-      }
+      stopped = tries.stopped();
     } catch (DataAccessException | TransactionException e) {
-      log.error("The files of {} wait because the database does not work: {}", retailer, e.toString());
+      return databaseDoesNotWork(retailer, 0, e);
     }
+    int received = 0;
+    for (Waiting file : inTurn(working, stopped)) {
+      try {
+        // Read before, when only the move failed? Then only the move is tried again.
+        if (!read.containsKey(file)) {
+          read.put(file, tries.read(file.name(), stopped.containsKey(file.name()),
+              () -> intake.takeIn(retailer, file.path(), originalName(file))));
+        }
+        archive(retailer, file.path(), read.get(file));
+        received++;
+      } catch (Throwable e) {      // an Error too: whatever is wrong with this file, the next one may be fine
+        if (FileTries.databaseDoesNotWork(e)) {
+          return databaseDoesNotWork(retailer, received, e);
+        }
+        complainOnce(file, "cannot be finished, it is tried again", e);
+      }
+    }
+    return received;
+  }
+
+  private static int databaseDoesNotWork(RetailerProfile retailer, int received, Throwable e) {
+    log.error("The files of {} wait because the database does not work: {}", retailer, e.toString());
     return received;
   }
 
@@ -130,8 +133,8 @@ class FileReceiver {
         continue;
       }
       if (reported.add(before)) {
-        log.error("{} waits: the gateway has stopped {} times while it read this file, the next try is at {}. Somebody"
-            + " should look at it", file.path(), before.tries(), before.nextTryAt());
+        log.error("{} waits: the gateway or its database has stopped {} times while this file was read, the next try"
+            + " is at {}. Somebody should look at it", file.path(), before.tries(), before.nextTryAt());
       }
       if (!before.nextTryAt().isAfter(Instant.now())) {
         last.add(file);
