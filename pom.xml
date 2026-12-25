@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>4.2.1</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>dev.owenlee.edisaga</groupId>
+  <artifactId>edi-order-saga</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <description>Purchase orders arrive as EDIFACT files, travel through Kafka and every one of them gets an answer.</description>
+
+  <modules>
+    <module>contracts</module>
+    <module>messaging</module>
+    <module>edi</module>
+    <module>edi-gateway</module>
+    <module>order</module>
+    <module>inventory</module>
+    <module>demo-tools</module>
+  </modules>
+
+  <properties>
+    <maven.compiler.release>25</maven.compiler.release>
+    <java.version>25</java.version>
+    <staedi.version>1.28.1</staedi.version>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>dev.owenlee.edisaga</groupId>
+        <artifactId>contracts</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.owenlee.edisaga</groupId>
+        <artifactId>messaging</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.owenlee.edisaga</groupId>
+        <artifactId>edi</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.xlate</groupId>
+        <artifactId>staedi</artifactId>
+        <version>${staedi.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>
