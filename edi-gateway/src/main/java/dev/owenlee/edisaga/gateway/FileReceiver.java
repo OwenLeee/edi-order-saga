@@ -10,12 +10,15 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,6 +49,8 @@ class FileReceiver {
   private final Duration quietTime;
   /** Files that we have complained about, so that the log is not filled with the same line. */
   private final Set<Waiting> complained = ConcurrentHashMap.newKeySet();
+  /** Files that were read and could not be moved to the archive yet. */
+  private final Map<Waiting, FileIntake.Receipt> read = new ConcurrentHashMap<>();
   private final AtomicLong lastMoved = new AtomicLong();
 
   FileReceiver(Folders folders, FileIntake intake, @Value("${edisaga.quiet-time}") Duration quietTime) {
@@ -63,26 +68,42 @@ class FileReceiver {
 
   /** One round for one retailer: takes in every file that is ready. Returns how many. */
   int receiveFrom(RetailerProfile retailer) {
-    for (Waiting file : ready(folders.inbox(retailer), Comparator.comparing(Waiting::changed))) {
+    List<Waiting> inbox = ready(folders.inbox(retailer), Comparator.comparing(Waiting::changed));
+    for (Waiting file : inbox) {
       if (isOrderFile(file)) {
         moveOutOfTheInbox(retailer, file);
       }
     }
     int received = 0;
     // Their names begin with the moment of the move, so what a crash has left behind comes first.
-    for (Waiting file : ready(folders.working(retailer), Comparator.comparing(Waiting::name))) {
+    List<Waiting> working = ready(folders.working(retailer), Comparator.comparing(Waiting::name));
+    for (Waiting file : working) {
       try {
-        archive(retailer, file.path(), intake.takeIn(retailer, file.path(), originalName(file)));
+        // Read before, when only the move failed? Then only the move is tried again.
+        if (!read.containsKey(file)) {
+          read.put(file, intake.takeIn(retailer, file.path(), originalName(file)));
+        }
+        archive(retailer, file.path(), read.get(file));
         received++;
       } catch (DataAccessResourceFailureException | TransientDataAccessException | RecoverableDataAccessException
                | TransactionException e) {
         log.error("{} waits because the database does not work: {}", file.path(), e.toString());
         break;
       } catch (Throwable e) {      // an Error too: whatever is wrong with this file, the next one may be fine
-        complainOnce(file, "cannot be taken in, it is tried again", e);
+        complainOnce(file, "cannot be finished, it is tried again", e);
       }
     }
+    forgetWhatIsGone(retailer, inbox, working);
     return received;
+  }
+
+  private void forgetWhatIsGone(RetailerProfile retailer, List<Waiting> inbox, List<Waiting> working) {
+    Set<Waiting> there = new HashSet<>(inbox);
+    there.addAll(working);
+    Predicate<Waiting> gone = file -> !there.contains(file) && (
+        file.path().startsWith(folders.inbox(retailer)) || file.path().startsWith(folders.working(retailer)));
+    complained.removeIf(gone);
+    read.keySet().removeIf(gone.or(file -> !Files.exists(file.path())));
   }
 
   /** Files that nobody has changed for a while. */

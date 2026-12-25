@@ -450,6 +450,28 @@ class FileReceiverTest extends GatewayFixture {
   }
 
   @Test
+  void whenOnlyTheArchiveIsLockedTheFileIsNotReadAgain(CapturedOutput output) throws Exception {
+    drop("NORTHLINE", "a.edi", orders(NORTHLINE, "1"));
+    Path archive = DATA.resolve("archive/NORTHLINE");
+    Files.setPosixFilePermissions(archive, PosixFilePermissions.fromString("r-xr-xr-x"));
+    try {
+      assertThat(receiveWaiting()).isZero();
+      assertThat(replies.writeWaiting()).isEqualTo(1);
+      assertThat(receiveWaiting()).isZero();
+      assertThat(receiveWaiting()).isZero();
+    } finally {
+      Files.setPosixFilePermissions(archive, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+    assertThat(replies.writeWaiting()).as("the retailer gets its answer once").isZero();
+    assertThat(receiveWaiting()).isEqualTo(1);
+
+    assertThat(count("received_file where times_received = 1")).isEqualTo(1);
+    assertThat(namesIn("archive", "NORTHLINE")).hasSize(1);
+    assertThat(namesIn("archive", "NORTHLINE", "again")).isEmpty();
+    assertThat(output.getOut().lines().filter(l -> l.contains("ERROR") && l.contains("a.edi"))).hasSize(1);
+  }
+
+  @Test
   void aFileThatCannotBeFinishedDoesNotStopTheNext(CapturedOutput output) throws Exception {
     Path unreadable = drop("NORTHLINE", "1-locked.edi", orders(NORTHLINE, "1"), Instant.now().minusSeconds(100));
     Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("-wx------"));
