@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -52,6 +53,12 @@ class FileIntake {
   private static final int LARGEST_TEXT = InterchangeReader.LARGEST_MESSAGE;
   /** Kafka takes 1 MiB. Signs that JSON must escape can double the text. */
   private static final int LARGEST_PAYLOAD = 1_000_000;
+  /** Bytes. About 125,000 orders with one line. */
+  private static final long LARGEST_FILE = 25_000_000;
+  /** Of one message. Whoever makes more has one mistake in a program, not a thousand in an order. */
+  private static final int MOST_MISTAKES = 1_000;
+  /** Messages and mistakes of one file. They are in memory together until the CONTRL is written. */
+  private static final int MOST_FINDINGS = 200_000;
 
   private final JdbcClient jdbc;
   private final Outbox outbox;
@@ -95,13 +102,28 @@ class FileIntake {
   }
 
   private void readAndSave(RetailerProfile retailer, Path file, Receipt receipt) throws IOException {
+    if (Files.size(file) > LARGEST_FILE) {
+      refuse(retailer, receipt, Optional.empty(), FormatError.UNSPECIFIED, "the file is larger than 25 MB");
+      return;
+    }
     var transaction = TransactionAspectSupport.currentTransactionStatus();
     Object beforeTheMessages = transaction.createSavepoint();
     List<MessageVerdict> verdicts = new ArrayList<>();
+    var findings = new AtomicInteger();
     try (InputStream content = Files.newInputStream(file)) {
       Interchange interchange = InterchangeReader.read(content,
-          message -> verdicts.add(save(retailer, receipt, message)));
-      if (interchange.sender().equals(retailer.name())) {
+          message -> {
+            if (findings.get() <= MOST_FINDINGS) {
+              MessageVerdict verdict = save(retailer, receipt, message);
+              verdicts.add(verdict);
+              findings.addAndGet(1 + verdict.errors().size());
+            }
+          });
+      if (findings.get() > MOST_FINDINGS) {
+        transaction.rollbackToSavepoint(beforeTheMessages);
+        refuse(retailer, receipt, Optional.of(interchange), FormatError.UNSPECIFIED,
+            "the file has more than " + MOST_FINDINGS + " messages and mistakes");
+      } else if (interchange.sender().equals(retailer.name())) {
         takenIn(retailer, receipt, interchange, verdicts);
       } else {
         transaction.rollbackToSavepoint(beforeTheMessages);
@@ -117,7 +139,7 @@ class FileIntake {
   private MessageVerdict save(RetailerProfile retailer, Receipt receipt, InboundMessage message) {
     String ediMessageId = "%06d-%04d".formatted(receipt.number(), message.position());
     OrdersResult result = OrdersReader.read(message, retailer);
-    List<FormatError> errors = result.errors();
+    List<FormatError> errors = result.errors().stream().limit(MOST_MISTAKES).toList();
     Envelope<RawMessage> raw = Envelope.of(retailer.name(), result.poNumber().orElse(""), 0, ediMessageId,
         new RawMessage(message.type(), message.singleMessageText()));
     if (isTooLarge(raw)) {

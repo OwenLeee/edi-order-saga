@@ -23,6 +23,7 @@ the rest.
 
 To send a file of your own, write it into `data/inbox/NORTHLINE` under another name, for example `orders.edi.tmp`, and
 rename it to `orders.edi` when it is complete. The gateway leaves names alone that do not end with `.edi`.
+A file may have up to 25 MB, and up to 200,000 messages and mistakes together. A larger one is refused as a whole.
 
 ## How an order travels
 

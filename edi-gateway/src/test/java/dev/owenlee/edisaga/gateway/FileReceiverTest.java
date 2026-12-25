@@ -25,6 +25,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
@@ -264,6 +265,49 @@ class FileReceiverTest extends GatewayFixture {
         .query(Integer.class).single()).as("the rest was not read, so nothing else is said about it").isEqualTo(1);
     assertThat(reply("NORTHLINE", "CONTRL")).contains("UCM+2+ORDERS:D:01B:UN+4+18'");
     await().atMost(SOON).until(() -> raw().size() == 2);
+  }
+
+  /** Order lines with nothing in them, three mistakes in each. */
+  private String emptyLines(int message, int lines) {
+    return "UNH+%d+ORDERS:D:01B:UN'BGM+220+%s+9'%sUNT+%d+%d'".formatted(message, po("" + message),
+        "LIN'".repeat(lines), lines + 3, message);
+  }
+
+  @Test
+  void onlyTheFirstThousandMistakesOfAMessageAreNamed() throws Exception {
+    drop("NORTHLINE", "a.edi",
+        "UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261225:1020+REF1'" + emptyLines(1, 98_000) + "UNZ+1+REF1'");
+
+    receiveWaiting();
+
+    assertThat(count("edi_message where status = 'REFUSED'")).isEqualTo(1);
+    assertThat(jdbc.sql("select jsonb_array_length(errors) from edi_message").query(Integer.class).single())
+        .isEqualTo(1000);
+  }
+
+  @Test
+  void aFileWithTooManyMistakesIsRefusedAsAWhole() throws Exception {
+    drop("NORTHLINE", "a.edi", "UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261225:1020+REF1'"
+        + IntStream.rangeClosed(1, 201).mapToObj(i -> emptyLines(i, 400)).collect(Collectors.joining())
+        + "UNZ+201+REF1'");
+
+    receiveWaiting();
+    replies.writeWaiting();
+
+    assertThat(count("received_file where status = 'REFUSED'")).isEqualTo(1);
+    assertThat(count("edi_message")).isZero();
+    assertThat(reply("NORTHLINE", "CONTRL")).contains("UCI+REF1+NORTHLINE:ZZ+HARBOR:ZZ+4+18'");
+  }
+
+  @Test
+  void aFileThatIsTooLargeIsRefusedAsAWhole() throws Exception {
+    drop("NORTHLINE", "a.edi", orders(NORTHLINE, "1") + "\n".repeat(25_000_000));
+
+    receiveWaiting();
+    replies.writeWaiting();
+
+    assertThat(count("received_file where status = 'REFUSED' and error_text like '%25 MB%'")).isEqualTo(1);
+    assertThat(reply("NORTHLINE", "CONTRL")).contains("+4+18'");
   }
 
   @Test
