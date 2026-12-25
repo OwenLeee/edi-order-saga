@@ -75,6 +75,83 @@ class EdiTest {
     assertThat(messages).allSatisfy(m -> assertThat(m.errors()).as("the counts are right").isEmpty());
   }
 
+  /** Repeats a text as often as asked and counts how much of it was really read. */
+  private static final class LongFile extends InputStream {
+    private final byte[] start;
+    private final byte[] repeated;
+    private final long length;
+    long read;
+
+    LongFile(String start, String repeated, long length) {
+      this.start = start.getBytes(StandardCharsets.ISO_8859_1);
+      this.repeated = repeated.getBytes(StandardCharsets.ISO_8859_1);
+      this.length = length;
+    }
+
+    @Override
+    public int read() {
+      if (read == length) {
+        return -1;
+      }
+      long at = read++;
+      return at < start.length ? start[(int) at] : repeated[(int) ((at - start.length) % repeated.length)];
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource(quoteCharacter = '"', value = {
+      "UNA:+.? ~,UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261224:1802+R1'UNH+1+ORDERS:D:01B:UN'BGM+220+PO-1+9'",
+      "UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261224:1802+R1'UNH+1+ORDERS:D:01B:UN'FTX,+A",
+      "UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261224:1802+R1'UNH+1+ORDERS:D:01B:UN'FTX,+",
+      "UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261224:1802+R1'UNH+1+ORDERS:D:01B:UN'FTX+A,:B",
+      "UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261224:1802+R1'UNH+1+ORDERS:D:01B:UN'FTX+,A"})
+  void aSegmentThatDoesNotEndIsGivenUpEarly(String start, String repeated) {
+    LongFile file = new LongFile(start, repeated, 20_000_000);
+
+    var error = catchThrowableOfType(UnreadableFileException.class, () -> InterchangeReader.read(file, m -> {}));
+
+    assertThat(error.code()).isEqualTo("18");
+    assertThat(file.read).as("signs read before giving up").isLessThan(1_000_000);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"\n", "\r", "\t", "|", "~"})
+  void anySignCanEndASegment(String end) throws Exception {
+    String text = "UNA:+.? " + end
+        + file("northline.edi").lines().skip(1).map(line -> line.substring(0, line.length() - 1) + end)
+            .reduce("", String::concat);
+    InboundMessage message = messagesOf(text).getFirst();
+    Optional<EdiOrder> order = OrdersReader.read(message, RetailerProfile.NORTHLINE).order();
+
+    assertThat(order).isPresent();
+    assertThat(OrdersReader.readAgain(message.singleMessageText(), RetailerProfile.NORTHLINE)).isEqualTo(order);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "hello", "UNB+UNOC:3+A:ZZ+B:ZZ+261224:1802+1'UNZ+0+1'"})
+  void readingAgainSaysWhenThereIsNoOrder(String text) {
+    assertThat(OrdersReader.readAgain(text, RetailerProfile.NORTHLINE)).isEmpty();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"PO-\u65E5\u672C-1", "PO-\u0416", "PO-\uD83D\uDE00"})
+  void aPoNumberThatOurAnswerCannotSayIsRefused(String po) throws Exception {
+    String text = file("northline.edi").replace("UNOC", "UNOY").replace("PO-1-00023", po);
+    OrdersResult result = readOne(text, RetailerProfile.NORTHLINE);
+
+    assertThat(result.order()).isEmpty();
+    assertThat(result.errors()).singleElement().satisfies(e -> {
+      assertThat(e.code()).isEqualTo("12");
+      assertThat(List.of(e.segment(), e.element(), e.component())).isEqualTo(List.of(2, 2, 1));
+    });
+  }
+
+  @Test
+  void aPoNumberWithAnAccentInUtf8IsFine() throws Exception {
+    String text = file("northline.edi").replace("UNOC", "UNOY").replace("PO-1-00023", "PO-\u00C9t\u00E9");
+    assertThat(readOne(text, RetailerProfile.NORTHLINE).poNumber()).contains("PO-\u00C9t\u00E9");
+  }
+
   @Test
   void readsTheEnvelope() throws Exception {
     assertThat(InterchangeReader.read(file("orchard.edi"), m -> {}))
@@ -158,6 +235,9 @@ class EdiTest {
       "northline | CNT+2:1'       | CNT+2:4'             | 29 | 10 | 1 | 2",
       "bayside   | QTY+52:12:PCE' | IMD+F'               | 13 | 8 | 0 | 0",
       "bayside   | QTY+52:12:PCE' | QTY+52:0:PCE'        | 12 | 9 | 1 | 2",
+      "northline | QTY+21:24:PCE' | QTY+21:24:PCE'QTY+21:25:PCE' | 35 | 9 | 0 | 0",
+      "northline | DTM+61:202612261804:203' | DTM+61:202612261804:203'DTM+61:202612271804:203' | 35 | 5 | 0 | 0",
+      "bayside   | QTY+52:12:PCE' | QTY+52:12:PCE'QTY+52:6:PCE' | 35 | 10 | 0 | 0",
       "bayside   | QTY+21:2:CT'   | QTY+21:2:PCE'        | 14 | 8 | 1 | 3",
       "bayside   | QTY+21:2:CT'   | QTY+21:999999999:CT' | 12 | 8 | 1 | 2",
       "orchard   | HA-1001:SA     | HA-1001:IN           | 13 | 8 | 2 | 1",
@@ -168,6 +248,9 @@ class EdiTest {
                               int segment, int element, int component) throws Exception {
     String good = file(name + ".edi");
     assertThat(good).contains(replace);
+    if (code.equals("35")) {
+      good = good.replaceFirst("UNT\\+(\\d+)", "UNT+" + (unt(good) + 1));
+    }
 
     OrdersResult result = readOne(good.replace(replace, with), RetailerProfile.valueOf(name.toUpperCase()));
 
@@ -177,6 +260,21 @@ class EdiTest {
       assertThat(List.of(e.segment(), e.element(), e.component())).isEqualTo(List.of(segment, element, component));
       assertThat(e.text()).isNotBlank();
     });
+  }
+
+  /** How many segments the only message of the file says it has. */
+  private static int unt(String text) {
+    return Integer.parseInt(text.replaceFirst("(?s).*UNT\\+(\\d+).*", "$1"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"LIN+1++HA-1001:SA'QTY+21:1:PCE'UNS+S'LIN+2++HA-1002:SA'QTY+21:1:PCE'",
+      "UNS+S'LIN+1++HA-1001:SA'QTY+21:1:PCE'"})
+  void aLineAfterTheEndOfTheLinesIsRefused(String lines) {
+    int segments = 4 + (int) lines.chars().filter(c -> c == '\'').count();
+    String text = "UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261224:1802+N1'UNH+1+ORDERS:D:01B:UN'BGM+220+PO-1+9'"
+        + "DTM+61:202612261804:203'" + lines + "UNT+" + segments + "+1'UNZ+1+N1'";
+    assertThat(codes(readOne(text, RetailerProfile.NORTHLINE))).containsExactly("15");
   }
 
   @Test
@@ -242,7 +340,10 @@ class EdiTest {
       "UNZ+3+NL000008' | UNZ+3+NL000008'hello | 18",
       "UNH+2+          | BGM+1'UNH+2+    | 18",
       "+NL000008'      | '               | 13",
-      "UNOC:3          | UNOC:4          | 18",
+      "UNOC:3          | UNOC:4          | 2",
+      "UNOC:3          | UNOE:3          | 2",
+      "UNOC:3          | UNOX:3          | 2",
+      "+NL000008'      | +NL000008++++++1' | 25",
   })
   void unreadableFiles(String replace, String with, String code) throws Exception {
     String text = file("three-messages.edi").replaceFirst(java.util.regex.Pattern.quote(replace),
@@ -287,7 +388,7 @@ class EdiTest {
             new MessageVerdict("1", type, List.of()),
             new MessageVerdict("2", type, List.of(new FormatError("13", 3, 0, 0, "no cancel date"),
                 new FormatError("12", 5, 1, 2, "x"), new FormatError("14", 5, 1, 3, "y"))),
-            new MessageVerdict("3", type, List.of(new FormatError("39", 0, 0, 0, "too big")))));
+            new MessageVerdict("3", type, List.of(new FormatError("18", 0, 0, 0, "too big")))));
     String refused = ContrlWriter.write(new Interchange("BAYSIDE", "HARBOR", "UNREADABLE"), "HBC000008", later,
         Optional.of("18"), List.of());
     String accepted = OrdrspWriter.write("NORTHLINE", "HBR0000070041", NOW, "000007-0041", "PO+77'A",

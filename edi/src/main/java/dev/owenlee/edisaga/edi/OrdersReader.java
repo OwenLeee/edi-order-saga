@@ -29,6 +29,20 @@ public final class OrdersReader {
     return new OrdersReader(message, retailer).read(message);
   }
 
+  /**
+   * The order in the text that is passed on for a message, see {@link InboundMessage#singleMessageText()}. Empty when
+   * there is none.
+   */
+  public static Optional<EdiOrder> readAgain(String singleMessage, RetailerProfile retailer) {
+    List<InboundMessage> messages = new ArrayList<>();
+    try {
+      InterchangeReader.read(singleMessage, messages::add);
+    } catch (UnreadableFileException e) {
+      return Optional.empty();
+    }
+    return messages.size() == 1 ? read(messages.getFirst(), retailer).order() : Optional.empty();
+  }
+
   private OrdersResult read(InboundMessage message) {
     if (message.reference().isBlank()) {
       error(FormatError.MISSING, segments.getFirst(), 1, 0, "the message has no reference");
@@ -43,6 +57,7 @@ public final class OrdersReader {
     Instant cancelAt = readCancelDate(endOfHeader);
     List<EdiOrderLine> lines = readLines(firstLine, endOfHeader);
     checkLineCount();
+    checkNoLineAfterTheEnd();
     return result(poNumber, cancelAt, lines);
   }
 
@@ -65,10 +80,16 @@ public final class OrdersReader {
     if (!function.isEmpty() && !function.equals("9")) {
       error(FormatError.MALFORMED, bgm, 3, 1, "function " + function + " is not a new order (9)");
     }
-    return readName(bgm, 2, 1, "PO number");
+    String poNumber = readName(bgm, 2, 1, "PO number");
+    if (poNumber != null && !poNumber.equals(Separators.printable(poNumber))) {
+      error(FormatError.MALFORMED, bgm, 2, 1, "our answer has no signs for the PO number " + poNumber);
+      return null;
+    }
+    return poNumber;
   }
 
   private Instant readCancelDate(int endOfHeader) {
+    onlyOne(segments.subList(0, endOfHeader), "DTM", "61", "cancel date");
     int lastDate = Math.max(0, indexOfFirst("BGM", 0, endOfHeader));
     for (int i = 0; i < endOfHeader; i++) {
       Segment dtm = segments.get(i);
@@ -131,6 +152,7 @@ public final class OrdersReader {
 
     int quantity = 0;
     int piecesPerUnit = 1;
+    onlyOne(line, "QTY", "21", "quantity");
     Segment ordered = find(line, "QTY", "21");
     if (ordered == null) {
       missingAfter(lin, "line " + lin.get(1, 1) + " has no quantity (QTY+21)");
@@ -142,6 +164,7 @@ public final class OrdersReader {
             "unknown unit '" + unit + "', " + retailer + " orders in " + retailer.unit());
       }
       if (retailer.ordersCartons) {
+        onlyOne(line, "QTY", "52", "number of pieces in a carton");
         Segment perCarton = find(line, "QTY", "52");
         if (perCarton == null) {
           missingAfter(ordered, "line " + lin.get(1, 1) + " does not say how many pieces are in a carton (QTY+52)");
@@ -187,6 +210,21 @@ public final class OrdersReader {
       error(FormatError.COUNT_DIFFERS, cnt, 1, 2,
           "CNT counts " + cnt.get(1, 2) + " lines, the order has " + lines);
     }
+  }
+
+  /** UNS says that the lines are over. We would not read a later one, so the retailer must know. */
+  private void checkNoLineAfterTheEnd() {
+    int uns = indexOfFirst("UNS", 0, segments.size());
+    int late = uns < 0 ? -1 : indexOfFirst("LIN", uns, segments.size());
+    if (late >= 0) {
+      error(FormatError.WRONG_PLACE, segments.get(late), 0, 0, "there is a line after the end of the lines (UNS)");
+    }
+  }
+
+  /** We cannot know which of two is meant. */
+  private void onlyOne(List<Segment> part, String tag, String qualifier, String what) {
+    part.stream().filter(s -> s.tag().equals(tag) && s.get(1, 1).equals(qualifier)).skip(1).findFirst()
+        .ifPresent(second -> error(FormatError.TOO_MANY, second, 0, 0, "there is more than one " + what));
   }
 
   private String readName(Segment segment, int element, int component, String what) {

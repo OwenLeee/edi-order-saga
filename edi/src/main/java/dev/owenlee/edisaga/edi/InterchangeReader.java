@@ -29,6 +29,9 @@ public final class InterchangeReader {
   /** Signs in the text of one message. Of a longer one only the start is kept, just more than this. */
   public static final int LARGEST_MESSAGE = 500_000;
 
+  /** Signs in one segment. A longer one has lost its end, and the rest of the file must not pile up in memory. */
+  private static final int LARGEST_SEGMENT = 50_000;
+
   private static final int ENOUGH_FOR_THE_CHARACTER_SET = 200;
 
   private final EDIStreamReader reader;
@@ -153,8 +156,15 @@ public final class InterchangeReader {
         || interchange.controlReference().isBlank()) {
       throw unreadable(FormatError.MISSING, "UNB has no sender, no recipient or no control reference");
     }
+    if (!unb.get(1, 1).matches("UNO[ABCWY]")) {
+      throw unreadable(FormatError.SYNTAX_NOT_SUPPORTED, "character set " + unb.get(1, 1) + " is not supported");
+    }
     if (!unb.get(1, 2).matches("[123]")) {
-      throw unreadable(FormatError.UNSPECIFIED, "syntax version " + unb.get(1, 2) + " is not supported, 3 is");
+      throw unreadable(FormatError.SYNTAX_NOT_SUPPORTED,
+          "syntax version " + unb.get(1, 2) + " is not supported, 3 is");
+    }
+    if (!unb.get(11, 1).isBlank()) {
+      throw unreadable(FormatError.ONLY_A_TEST, "the file is marked as a test, and we would really deliver");
     }
   }
 
@@ -209,17 +219,22 @@ public final class InterchangeReader {
     String tag = null;
     List<List<String>> elements = new ArrayList<>();
     List<String> composite = null;
+    int signs = 0;
     try {
       while (reader.hasNext()) {
         EDIStreamEvent event = reader.next();
         switch (event) {
           case START_SEGMENT -> tag = reader.getText();
-          case START_COMPOSITE -> composite = new ArrayList<>();
+          case START_COMPOSITE -> {
+            signs++;
+            composite = new ArrayList<>();
+          }
           case END_COMPOSITE -> {
             elements.add(List.copyOf(composite));
             composite = null;
           }
           case ELEMENT_DATA -> {
+            signs += reader.getText().length() + 1;
             if (composite != null) {
               composite.add(reader.getText());
             } else {
@@ -238,6 +253,9 @@ public final class InterchangeReader {
             }
           }
           default -> { }    // groups of segments and StAEDI's own findings
+        }
+        if (signs > LARGEST_SEGMENT) {
+          throw unreadable(FormatError.UNSPECIFIED, "a segment does not end within " + LARGEST_SEGMENT + " signs");
         }
       }
       return null;

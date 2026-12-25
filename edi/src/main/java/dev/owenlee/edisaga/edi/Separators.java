@@ -12,7 +12,7 @@ record Separators(char component, char element, char decimal, char release, char
 
   /** The UNA line that tells the reader which signs this file uses. */
   String una() {
-    return "UNA" + component + element + decimal + release + " " + segment + "\n";
+    return "UNA" + component + element + decimal + release + " " + segment + newLine();
   }
 
   /** One segment on a line of its own. */
@@ -20,7 +20,12 @@ record Separators(char component, char element, char decimal, char release, char
     return tag + elements.stream()
         .map(components -> element + components.stream().map(this::escape)
             .collect(Collectors.joining(String.valueOf(component))))
-        .collect(Collectors.joining()) + segment + "\n";
+        .collect(Collectors.joining()) + segment + newLine();
+  }
+
+  /** Nothing when the newline itself ends a segment: a second one would be a segment without a name. */
+  private String newLine() {
+    return segment == '\n' ? "" : "\n";
   }
 
   private String escape(String value) {
