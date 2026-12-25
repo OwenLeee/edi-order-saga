@@ -6,16 +6,19 @@ import dev.owenlee.edisaga.edi.RetailerProfile;
 import dev.owenlee.edisaga.edi.Segment;
 import dev.owenlee.edisaga.edi.UnreadableFileException;
 import dev.owenlee.edisaga.tools.Facts.Answer;
+import dev.owenlee.edisaga.tools.Facts.ArchivedFile;
 import dev.owenlee.edisaga.tools.OrderGenerator.OrderFile;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -45,10 +48,12 @@ final class DataFolder {
     }
   }
 
-  int waitingInInbox() throws IOException {
+  /** Files that are not finished: in the inbox, or moved out of it but not yet in the archive. */
+  int waiting() throws IOException {
     int waiting = 0;
     for (RetailerProfile retailer : RetailerProfile.values()) {
-      waiting += filesIn("inbox", retailer, name -> name.endsWith(".edi")).size();
+      waiting += filesIn("inbox", retailer, name -> name.toLowerCase(Locale.ROOT).endsWith(".edi")).size();
+      waiting += filesIn("working", retailer, name -> true).size();
     }
     return waiting;
   }
@@ -90,17 +95,28 @@ final class DataFolder {
     return messages.getFirst();
   }
 
-  /** Messages per receipt number. Files that came a second time are in a folder of their own and do not count. */
-  Map<Long, Integer> messagesInArchive() throws IOException {
-    Map<Long, Integer> messages = new HashMap<>();
+  List<ArchivedFile> archive() throws IOException {
+    List<ArchivedFile> archive = new ArrayList<>();
     for (RetailerProfile retailer : RetailerProfile.values()) {
-      for (Path file : filesIn("archive", retailer, name -> name.matches("\\d+-.*"))) {
-        String name = file.getFileName().toString();
-        messages.put(Long.parseLong(name.substring(0, name.indexOf('-'))),
-            countMessages(Files.readString(file, StandardCharsets.ISO_8859_1)));
+      for (boolean cameAgain : new boolean[] {false, true}) {
+        String folder = "archive/" + retailer + (cameAgain ? "/again" : "");
+        for (Path file : filesIn(data.resolve(folder), name -> name.matches("\\d+-.*"))) {
+          String name = file.getFileName().toString();
+          byte[] content = Files.readAllBytes(file);
+          archive.add(new ArchivedFile(Long.parseLong(name.substring(0, name.indexOf('-'))), cameAgain,
+              sha256(content), countMessages(new String(content, StandardCharsets.ISO_8859_1))));
+        }
       }
     }
-    return messages;
+    return archive;
+  }
+
+  private static String sha256(byte[] content) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   /**
@@ -131,7 +147,10 @@ final class DataFolder {
   }
 
   private List<Path> filesIn(String kind, RetailerProfile retailer, Predicate<String> name) throws IOException {
-    Path folder = data.resolve(kind).resolve(retailer.name());
+    return filesIn(data.resolve(kind).resolve(retailer.name()), name);
+  }
+
+  private static List<Path> filesIn(Path folder, Predicate<String> name) throws IOException {
     if (!Files.isDirectory(folder)) {
       return List.of();
     }

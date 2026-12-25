@@ -175,14 +175,14 @@ public final class DemoTools {
     Duration patience = Duration.ofSeconds(arguments.number("--wait", 120));
     try (Databases databases = new Databases(databaseHost)) {
       Instant start = Instant.now();
-      while (folder.waitingInInbox() + databases.unfinished() > 0) {
+      while (folder.waiting() + databases.unfinished() > 0) {
         if (Duration.between(start, Instant.now()).compareTo(patience) >= 0) {
           System.out.println("Not everything is finished after " + patience.toSeconds() + " seconds");
           break;
         }
         Thread.sleep(500);
       }
-      Facts facts = new Facts(folder.waitingInInbox(), folder.messagesInArchive(), databases.files(),
+      Facts facts = new Facts(folder.waiting(), folder.archive(), databases.files(),
           databases.messages(), databases.orders(), databases.confirmedPieces(), databases.stock(),
           folder.contrls(), folder.answers(), DeadLetters.count(kafka));
       List<Reconcile.Result> results = Reconcile.check(facts);

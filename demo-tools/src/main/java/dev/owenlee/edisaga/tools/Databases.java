@@ -60,8 +60,9 @@ final class Databases implements AutoCloseable {
   }
 
   List<ReceivedFile> files() throws SQLException {
-    return query(gateway, "select receipt_no, retailer, status from received_file order by receipt_no",
-        row -> new ReceivedFile(row.getLong(1), row.getString(2), row.getString(3).equals("TAKEN_IN")));
+    return query(gateway, "select receipt_no, retailer, status, sha256 from received_file order by receipt_no",
+        row -> new ReceivedFile(row.getLong(1), row.getString(2), row.getString(3).equals("TAKEN_IN"),
+            row.getString(4)));
   }
 
   List<Message> messages() throws SQLException {

@@ -1,6 +1,7 @@
 package dev.owenlee.edisaga.tools;
 
 import dev.owenlee.edisaga.tools.Facts.Answer;
+import dev.owenlee.edisaga.tools.Facts.ArchivedFile;
 import dev.owenlee.edisaga.tools.Facts.Message;
 import dev.owenlee.edisaga.tools.Facts.Order;
 import dev.owenlee.edisaga.tools.Facts.ReceivedFile;
@@ -29,16 +30,18 @@ final class Reconcile {
 
   private static Result messagesInFiles(Facts facts) {
     List<String> wrong = new ArrayList<>();
-    if (facts.waitingInInbox() > 0) {
-      wrong.add(facts.waitingInInbox() + " files are still in the inbox");
+    if (facts.waiting() > 0) {
+      wrong.add(facts.waiting() + " files are in the inbox or not finished yet");
     }
     Map<Long, Long> saved = facts.messages().stream()
         .collect(Collectors.groupingBy(m -> receiptOf(m.id()), Collectors.counting()));
-    Set<Long> unknown = new HashSet<>(facts.messagesInArchive().keySet());
+    Map<Long, Integer> inArchive = facts.archive().stream().filter(f -> !f.cameAgain())
+        .collect(Collectors.toMap(ArchivedFile::receiptNo, ArchivedFile::messages));
+    Set<Long> unknown = new HashSet<>(inArchive.keySet());
     int inFiles = 0;
     for (ReceivedFile file : facts.files()) {
       unknown.remove(file.receiptNo());
-      Integer counted = facts.messagesInArchive().get(file.receiptNo());
+      Integer counted = inArchive.get(file.receiptNo());
       if (counted == null) {
         wrong.add("file %06d is not in the archive".formatted(file.receiptNo()));
       } else if (file.takenIn()) {      // the messages of a file that is refused as a whole do not count
@@ -50,6 +53,10 @@ final class Reconcile {
         }
       }
     }
+    Map<Long, String> read = facts.files().stream()
+        .collect(Collectors.toMap(ReceivedFile::receiptNo, ReceivedFile::sha256));
+    facts.archive().stream().filter(f -> !f.sha256().equals(read.getOrDefault(f.receiptNo(), f.sha256())))
+        .forEach(f -> wrong.add("file %06d in the archive is not the one that was read".formatted(f.receiptNo())));
     unknown.forEach(receipt -> wrong.add("file %06d is in the archive but not in the database".formatted(receipt)));
     long accepted = facts.messages().stream().filter(Message::accepted).count();
     long refused = facts.messages().size() - accepted;
