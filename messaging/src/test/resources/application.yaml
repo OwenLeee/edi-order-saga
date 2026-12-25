@@ -1,0 +1,11 @@
+spring:
+  config:
+    import: classpath:messaging.yaml
+  flyway:
+    locations: classpath:db/messaging
+edisaga:
+  outbox:
+    scheduled: false
+  retry:
+    our-fault-delay: 50ms
+    their-fault-delay: 50ms

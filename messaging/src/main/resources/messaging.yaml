@@ -1,0 +1,27 @@
+# Kafka settings that every service shares. A service imports this file in its application.yaml.
+spring:
+  kafka:
+    admin:
+      fail-fast: true                 # without its topics a service is of no use: stop and be started again
+    consumer:
+      auto-offset-reset: earliest     # a new group reads what was sent before it existed
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        allow.auto.create.topics: false
+    listener:
+      ack-mode: record                # the offset is committed after the listener, so after the database commit
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+        max.block.ms: 10000
+        request.timeout.ms: 10000
+        delivery.timeout.ms: 20000
+  task:
+    scheduling:
+      pool:
+        size: 4                       # a slow job must not hold up the outbox
