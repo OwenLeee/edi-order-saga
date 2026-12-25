@@ -35,7 +35,9 @@ import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaAdmin;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.kafka.KafkaContainer;
 
@@ -50,6 +52,7 @@ class MessagingTest {
   @Autowired ProcessedMessages processed;
   @Autowired JdbcClient jdbc;
   @Autowired PlatformTransactionManager transactions;
+  @Autowired JdbcTransactionManager jdbcTransactions;
   @Autowired KafkaTemplate<String, String> kafka;
   @Autowired KafkaAdmin admin;
   @Autowired KafkaListenerEndpointRegistry listeners;
@@ -195,6 +198,29 @@ class MessagingTest {
 
     assertThat(sentInThisTest()).extracting(ConsumerRecord::key).containsExactly("NORTHLINE:" + run + "-other");
     assertThat(waiting()).isEqualTo(2);
+  }
+
+  @Test
+  void largeMessagesAreNotAllReadAtOnce() {
+    transaction.executeWithoutResult(t -> {
+      for (int i = 1; i <= 30; i++) {
+        outbox.add(Topics.ORDERS_INBOUND,
+            Envelope.of("NORTHLINE", run + "-" + i, 1, "000001-0001", new StockLine("x".repeat(900_000), 1)));
+      }
+    });
+    var batches = new AtomicInteger();
+    var counting = new JdbcTransactionManager(jdbcTransactions.getDataSource()) {
+      @Override
+      protected void doBegin(Object transaction, TransactionDefinition definition) {
+        batches.incrementAndGet();
+        super.doBegin(transaction, definition);
+      }
+    };
+
+    assertThat(new OutboxRelay(jdbc, counting, kafka).sendWaiting()).isEqualTo(30);
+
+    assertThat(waiting()).isZero();
+    assertThat(batches.get()).as("27 MB, 10 MB at a time").isGreaterThanOrEqualTo(3);
   }
 
   @Test

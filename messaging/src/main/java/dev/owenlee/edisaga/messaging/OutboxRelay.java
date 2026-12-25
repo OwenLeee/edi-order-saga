@@ -34,6 +34,8 @@ public class OutboxRelay {
   private static final Logger log = LoggerFactory.getLogger(OutboxRelay.class);
   private static final long LOCK = 4_207_001;
   private static final int BATCH = 500;
+  /** Bytes. One message may have 1 MB, and all messages of a batch are in memory together. */
+  private static final int LARGEST_BATCH = 10_000_000;
   private static final Duration PAUSE_AFTER_REFUSAL = Duration.ofSeconds(30);
 
   private final JdbcClient jdbc;
@@ -60,7 +62,7 @@ public class OutboxRelay {
     do {
       batch = transaction.execute(t -> sendBatch());
       sent += batch.sent();
-    } while (batch.found() == BATCH && batch.kafkaAnswers());
+    } while (batch.found() > 0 && batch.kafkaAnswers());
     return sent;
   }
 
@@ -72,10 +74,13 @@ public class OutboxRelay {
     }
     heldBack.values().removeIf(until -> until.isBefore(Instant.now()));
     List<Waiting> waiting = jdbc.sql("""
-            select id, topic, message_key as key, payload from outbox
-            where sent_at is null and message_key <> all (?)
-            order by id limit ?""")
-        .params(heldBack.keySet().toArray(String[]::new), BATCH)
+            select id, topic, key, payload from (
+              select *, sum(size) over (order by id) - size as size_before from (
+                select id, topic, message_key as key, payload, octet_length(payload) as size from outbox
+                where sent_at is null and message_key <> all (?)
+                order by id limit ?) as next) as sized
+            where size_before < ? order by id""")
+        .params(heldBack.keySet().toArray(String[]::new), BATCH, LARGEST_BATCH)
         .query(Waiting.class).list();
 
     Map<String, Deque<Waiting>> perKey = new LinkedHashMap<>();
