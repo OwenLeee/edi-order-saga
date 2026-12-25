@@ -501,6 +501,25 @@ class FileReceiverTest extends GatewayFixture {
   }
 
   @Test
+  void aFolderInTheInboxIsNamedOnce(CapturedOutput output) throws Exception {
+    Path inbox = DATA.resolve("inbox/NORTHLINE");
+    Files.createDirectories(inbox.resolve("folder.edi"));
+    Files.createDirectories(inbox.resolve(".hidden-folder"));
+    try {
+      receiveWaiting();
+      Files.createFile(inbox.resolve("folder.edi/x"));      // this changes the time of the folder
+      receiveWaiting();
+    } finally {
+      Files.deleteIfExists(inbox.resolve("folder.edi/x"));
+      Files.delete(inbox.resolve("folder.edi"));
+      Files.delete(inbox.resolve(".hidden-folder"));
+    }
+
+    assertThat(output.getOut().lines().filter(l -> l.contains("WARN") && l.contains("folder.edi"))).hasSize(1);
+    assertThat(output.getOut()).doesNotContain(".hidden-folder");
+  }
+
+  @Test
   void aNewlineCanEndASegment() throws Exception {
     drop("NORTHLINE", "a.edi", orders(NORTHLINE, "1").replace("'\n", "\n"));
 

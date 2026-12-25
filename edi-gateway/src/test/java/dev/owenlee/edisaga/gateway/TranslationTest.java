@@ -19,6 +19,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -174,6 +176,24 @@ class TranslationTest extends GatewayFixture {
 
     replies.writeWaiting();
     assertThat(watch.overdue().number()).isZero();
+  }
+
+  @Test
+  void anAnsweredOrderIsNotOverdueWhenItsFileComesAgain() throws Exception {
+    String id = takeIn("1").getFirst();
+    send(Topics.ORDER_OUTCOMES, Envelope.of("NORTHLINE", po("1"), 0, id,
+        new OrderOutcome(OutcomeStatus.ACCEPTED, null)));
+    await().atMost(SOON).until(() -> count("reply_file where kind = 'ORDRSP'") == 1);
+    replies.writeWaiting();
+    jdbc.sql("update edi_message set received_at = now() - interval '11 minutes'").update();
+    Path archived = DATA.resolve("archive/NORTHLINE").resolve(namesIn("archive", "NORTHLINE").getFirst());
+
+    drop("NORTHLINE", "again.edi", Files.readString(archived));
+    receiveWaiting();
+
+    assertThat(watch.overdue().number()).as("it was answered long ago").isZero();
+    assertThat(replies.writeWaiting()).as("both answers are written once more").isEqualTo(2);
+    assertThat(replies.writeWaiting()).isZero();
   }
 
   @Test

@@ -46,7 +46,7 @@ class ReplyWriter {
     do {
       batch = jdbc.sql("""
               select id, retailer, file_name from reply_file
-              where written_at is null and retailer <> all (?)
+              where (written_at is null or write_again) and retailer <> all (?)
               order by id limit ?""")
           .params(failed.toArray(String[]::new), BATCH)
           .query(Reply.class).list();
@@ -76,7 +76,8 @@ class ReplyWriter {
       }
       return false;
     }
-    jdbc.sql("update reply_file set written_at = now() where id = ?").param(reply.id()).update();
+    jdbc.sql("update reply_file set written_at = coalesce(written_at, now()), write_again = false where id = ?")
+        .param(reply.id()).update();
     return true;
   }
 }

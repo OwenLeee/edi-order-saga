@@ -63,6 +63,13 @@ class OutboxFolderTest {
   }
 
   @Test
+  void aNameInTheArchiveMayHaveALineBreak() throws Exception {
+    put("archive/ORCHARD/000004-odd\nname.edi", "");
+
+    assertThat(new DataFolder(data).archive()).extracting(ArchivedFile::receiptNo).containsExactly(4L);
+  }
+
+  @Test
   void countsWhatIsNotFinished() throws Exception {
     put("inbox/ORCHARD/a.edi", "");
     put("inbox/ORCHARD/B.EDI", "");

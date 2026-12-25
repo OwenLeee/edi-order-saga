@@ -85,7 +85,7 @@ class FileIntake {
         .params(retailer.name(), fileName, sha256(file), UNREADABLE)
         .query(Receipt.class).single();
     if (receipt.timesReceived() > 1) {
-      jdbc.sql("update reply_file set written_at = null where receipt_no = ?").param(receipt.number()).update();
+      jdbc.sql("update reply_file set write_again = true where receipt_no = ?").param(receipt.number()).update();
       log.info("{} from {} is file {} again, its answers are written again", fileName, retailer,
           receipt.number());
       return receipt;

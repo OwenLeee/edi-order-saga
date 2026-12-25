@@ -68,7 +68,8 @@ class FileReceiver {
 
   /** One round for one retailer: takes in every file that is ready. Returns how many. */
   int receiveFrom(RetailerProfile retailer) {
-    List<Waiting> inbox = ready(folders.inbox(retailer), Comparator.comparing(Waiting::changed));
+    List<Waiting> inbox = ready(folders.inbox(retailer), Comparator.comparing(Waiting::changed),
+        path -> Files.isRegularFile(path) || Files.isDirectory(path));
     for (Waiting file : inbox) {
       if (isOrderFile(file)) {
         moveOutOfTheInbox(retailer, file);
@@ -76,7 +77,8 @@ class FileReceiver {
     }
     int received = 0;
     // Their names begin with the moment of the move, so what a crash has left behind comes first.
-    List<Waiting> working = ready(folders.working(retailer), Comparator.comparing(Waiting::name));
+    List<Waiting> working = ready(folders.working(retailer), Comparator.comparing(Waiting::name),
+        Files::isRegularFile);
     for (Waiting file : working) {
       try {
         // Read before, when only the move failed? Then only the move is tried again.
@@ -107,10 +109,10 @@ class FileReceiver {
   }
 
   /** Files that nobody has changed for a while. */
-  private List<Waiting> ready(Path folder, Comparator<Waiting> order) {
+  private List<Waiting> ready(Path folder, Comparator<Waiting> order, Predicate<Path> kind) {
     Instant now = Instant.now();
     try (Stream<Path> files = Files.list(folder)) {
-      return files.filter(Files::isRegularFile).map(FileReceiver::withTime)
+      return files.filter(kind).map(FileReceiver::withTime)
           // A time in the future comes from a wrong clock. Such a file is not being written either.
           .filter(f -> Duration.between(f.changed(), now).abs().compareTo(quietTime) >= 0)
           .sorted(order.thenComparing(Waiting::path))
@@ -122,6 +124,9 @@ class FileReceiver {
   }
 
   private static Waiting withTime(Path file) {
+    if (Files.isDirectory(file)) {
+      return new Waiting(file, Instant.EPOCH);      // its time says nothing: it changes with what is in it
+    }
     try {
       return new Waiting(file, Files.getLastModifiedTime(file).toInstant());
     } catch (IOException e) {
@@ -131,12 +136,14 @@ class FileReceiver {
 
   private boolean isOrderFile(Waiting file) {
     String name = file.name().toLowerCase(Locale.ROOT);
-    if (name.endsWith(".edi")) {
+    boolean folder = Files.isDirectory(file.path());
+    if (name.endsWith(".edi") && !folder) {
       return true;
     }
     boolean unfinished = name.endsWith(".tmp") || name.startsWith(".");
     if (!unfinished && complained.add(file)) {
-      log.warn("{} is left alone because its name does not end with .edi", file.path());
+      log.warn("{} is left alone because {}", file.path(),
+          folder ? "it is a folder" : "its name does not end with .edi");
     }
     return false;
   }

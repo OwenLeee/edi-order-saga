@@ -100,7 +100,7 @@ final class DataFolder {
     for (RetailerProfile retailer : RetailerProfile.values()) {
       for (boolean cameAgain : new boolean[] {false, true}) {
         String folder = "archive/" + retailer + (cameAgain ? "/again" : "");
-        for (Path file : filesIn(data.resolve(folder), name -> name.matches("\\d+-.*"))) {
+        for (Path file : filesIn(data.resolve(folder), name -> name.matches("(?s)\\d+-.*"))) {
           String name = file.getFileName().toString();
           byte[] content = Files.readAllBytes(file);
           archive.add(new ArchivedFile(Long.parseLong(name.substring(0, name.indexOf('-'))), cameAgain,

@@ -106,7 +106,7 @@ final class Databases implements AutoCloseable {
   /** Accepted messages without an answer, answers that are not written yet, and orders that have not ended. */
   long unfinished() throws SQLException {
     return overdue(Duration.ZERO)
-        + count(gateway, "reply_file where written_at is null")
+        + count(gateway, "reply_file where written_at is null or write_again")
         + count(orders, "purchase_order where state not in ('CONFIRMED', 'REJECTED')")
         + count(orders, "awaiting_answer");
   }
