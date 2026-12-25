@@ -1,6 +1,6 @@
 # One stage builds everything, then there is one small image per program. It uses nothing that needs BuildKit.
 FROM eclipse-temurin:25-jdk AS build
-# ./demo down --images finds the leftovers of this stage by this label.
+# ./demo down --images finds unnamed leftovers of our builds by this label.
 LABEL dev.owenlee.edisaga.stage=build
 WORKDIR /src
 # First only the POMs: this layer downloads the libraries and is used again until a POM changes.
@@ -18,6 +18,7 @@ COPY . .
 RUN ./mvnw -q -B -DskipTests package
 
 FROM eclipse-temurin:25-jre AS program
+LABEL dev.owenlee.edisaga.stage=program
 WORKDIR /app
 
 # The services use half of their memory for the heap; the rest is for threads, classes and network buffers.

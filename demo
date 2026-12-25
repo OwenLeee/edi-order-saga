@@ -56,9 +56,12 @@ case "$command" in
   down)
     if [ "${1:-}" = "--images" ]; then
       compose --profile tools --profile ui down --volumes --remove-orphans --rmi local
-      leftovers="$(docker images --quiet --filter dangling=true --filter label=dev.owenlee.edisaga.stage=build)"
-      # shellcheck disable=SC2086 # one word per image
-      [ -z "$leftovers" ] || docker rmi $leftovers >/dev/null
+      # Again and again, because removing an image can leave the one below it without a name.
+      while leftovers="$(docker images --quiet --filter dangling=true --filter label=dev.owenlee.edisaga.stage)" &&
+        [ -n "$leftovers" ]; do
+        # shellcheck disable=SC2086 # one word per image
+        docker rmi $leftovers >/dev/null
+      done
     else
       compose --profile tools --profile ui down --volumes --remove-orphans
     fi
