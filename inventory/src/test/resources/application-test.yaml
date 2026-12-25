@@ -1,0 +1,3 @@
+edisaga:
+  retry:
+    their-fault-delay: 100ms    # do not wait long for a message that will never work
