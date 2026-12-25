@@ -9,6 +9,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -23,6 +24,7 @@ import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.RecoverableDataAccessException;
 import org.springframework.dao.TransientDataAccessException;
@@ -46,16 +48,21 @@ class FileReceiver {
 
   private final Folders folders;
   private final FileIntake intake;
+  private final FileTries tries;
   private final Duration quietTime;
   /** Files that we have complained about, so that the log is not filled with the same line. */
   private final Set<Waiting> complained = ConcurrentHashMap.newKeySet();
   /** Files that were read and could not be moved to the archive yet. */
   private final Map<Waiting, FileIntake.Receipt> read = new ConcurrentHashMap<>();
+  /** Stops that are in the log already. Hardly ever more than a few, because most of them end this program. */
+  private final Set<FileTries.Stopped> reported = ConcurrentHashMap.newKeySet();
   private final AtomicLong lastMoved = new AtomicLong();
 
-  FileReceiver(Folders folders, FileIntake intake, @Value("${edisaga.quiet-time}") Duration quietTime) {
+  FileReceiver(Folders folders, FileIntake intake, FileTries tries,
+               @Value("${edisaga.quiet-time}") Duration quietTime) {
     this.folders = folders;
     this.intake = intake;
+    this.tries = tries;
     this.quietTime = quietTime;
   }
 
@@ -75,28 +82,63 @@ class FileReceiver {
         moveOutOfTheInbox(retailer, file);
       }
     }
-    int received = 0;
     // Their names begin with the moment of the move, so what a crash has left behind comes first.
     List<Waiting> working = ready(folders.working(retailer), Comparator.comparing(Waiting::name),
         Files::isRegularFile);
-    for (Waiting file : working) {
-      try {
-        // Read before, when only the move failed? Then only the move is tried again.
-        if (!read.containsKey(file)) {
-          read.put(file, intake.takeIn(retailer, file.path(), originalName(file)));
-        }
-        archive(retailer, file.path(), read.get(file));
-        received++;
-      } catch (DataAccessResourceFailureException | TransientDataAccessException | RecoverableDataAccessException
-               | TransactionException e) {
-        log.error("{} waits because the database does not work: {}", file.path(), e.toString());
-        break;
-      } catch (Throwable e) {      // an Error too: whatever is wrong with this file, the next one may be fine
-        complainOnce(file, "cannot be finished, it is tried again", e);
-      }
-    }
+    int received = working.isEmpty() ? 0 : read(retailer, working);
     forgetWhatIsGone(retailer, inbox, working);
     return received;
+  }
+
+  private int read(RetailerProfile retailer, List<Waiting> working) {
+    int received = 0;
+    try {
+      Map<String, FileTries.Stopped> stopped = tries.stopped();
+      for (Waiting file : inTurn(working, stopped)) {
+        try {
+          // Read before, when only the move failed? Then only the move is tried again.
+          if (!read.containsKey(file)) {
+            read.put(file, tries.read(file.name(), stopped.containsKey(file.name()),
+                () -> intake.takeIn(retailer, file.path(), originalName(file))));
+          }
+          archive(retailer, file.path(), read.get(file));
+          received++;
+        } catch (DataAccessResourceFailureException | TransientDataAccessException | RecoverableDataAccessException
+                 | TransactionException e) {
+          throw e;
+        } catch (Throwable e) {      // an Error too: whatever is wrong with this file, the next one may be fine
+          complainOnce(file, "cannot be finished, it is tried again", e);
+        }
+      }
+    } catch (DataAccessException | TransactionException e) {
+      log.error("The files of {} wait because the database does not work: {}", retailer, e.toString());
+    }
+    return received;
+  }
+
+  /**
+   * Without the files that have to wait, and with those that have waited at the end. So a file can overtake an earlier
+   * one that is about the same order. The other way round one file could hold up all others.
+   */
+  private List<Waiting> inTurn(List<Waiting> working, Map<String, FileTries.Stopped> stopped) {
+    List<Waiting> inTurn = new ArrayList<>();
+    List<Waiting> last = new ArrayList<>();
+    for (Waiting file : working) {
+      FileTries.Stopped before = stopped.get(file.name());
+      if (before == null || !before.mustWait()) {
+        inTurn.add(file);
+        continue;
+      }
+      if (reported.add(before)) {
+        log.error("{} waits: the gateway has stopped {} times while it read this file, the next try is at {}. Somebody"
+            + " should look at it", file.path(), before.tries(), before.nextTryAt());
+      }
+      if (!before.nextTryAt().isAfter(Instant.now())) {
+        last.add(file);
+      }
+    }
+    inTurn.addAll(last);
+    return inTurn;
   }
 
   private void forgetWhatIsGone(RetailerProfile retailer, List<Waiting> inbox, List<Waiting> working) {

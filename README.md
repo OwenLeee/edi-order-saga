@@ -53,6 +53,8 @@ A file may have up to 25 MB, and up to 200,000 messages and mistakes together. A
   A separate loop sends the saved messages to Kafka.
 - A file is moved out of the inbox before it is read. So the file in the archive is the one that was read, also when the
   retailer writes a new one under the same name.
+- If the gateway ever stops while it reads a file, that file is read alone after the restart, and later only after
+  pauses that grow, so that it cannot hold up the others. It is never refused for that.
 - Kafka is told "done" only after that transaction. If a service dies halfway, the message comes again, and the
   remembered id makes the repeat harmless.
 - Commands say "set the reservation to 10", not "take 10 more", and carry a version.

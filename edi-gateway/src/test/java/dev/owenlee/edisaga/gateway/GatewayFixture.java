@@ -83,7 +83,7 @@ abstract class GatewayFixture {
   void startClean() {
     topics = new TopicReader(broker.getBootstrapServers());
     deleteEverythingIn(DATA, false);
-    jdbc.sql("truncate received_file, edi_message, reply_file, translation cascade").update();
+    jdbc.sql("truncate received_file, edi_message, reply_file, translation, file_try cascade").update();
   }
 
   /** One round for every retailer. Returns how many files were taken in. */

@@ -25,7 +25,7 @@ class GatewayScheduleTest {
   private class Receiver extends FileReceiver {
 
     Receiver() {
-      super(null, null, Duration.ZERO);
+      super(null, null, null, Duration.ZERO);
     }
 
     @Override
