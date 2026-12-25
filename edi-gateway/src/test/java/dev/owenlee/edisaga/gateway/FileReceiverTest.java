@@ -200,6 +200,21 @@ class FileReceiverTest extends GatewayFixture {
   }
 
   @Test
+  void aFileWithAVeryLongNameIsArchivedToo() throws Exception {
+    String name = "a".repeat(246) + ".edi";
+    String text = orders(NORTHLINE, "1");
+    drop("NORTHLINE", name, text);
+    receiver.receiveWaiting();
+    drop("NORTHLINE", name, text);
+    receiver.receiveWaiting();
+
+    assertThat(namesIn("inbox", "NORTHLINE")).isEmpty();
+    assertThat(count("received_file where times_received = 2")).isEqualTo(1);
+    assertThat(namesIn("archive", "NORTHLINE")).hasSize(1).first().asString().endsWith("a.edi");
+    assertThat(namesIn("archive", "NORTHLINE", "again")).hasSize(1).first().asString().endsWith("a.edi");
+  }
+
+  @Test
   void threeThousandOrdersInOneFile() throws Exception {
     drop("NORTHLINE", "a.edi", orders(NORTHLINE,
         IntStream.range(0, 3000).mapToObj(String::valueOf).toArray(String[]::new)));
@@ -226,6 +241,8 @@ class FileReceiverTest extends GatewayFixture {
 
     assertThat(jdbc.sql("select status from edi_message order by position").query(String.class).list())
         .containsExactly("ACCEPTED", "REFUSED", "ACCEPTED");
+    assertThat(jdbc.sql("select jsonb_array_length(errors) from edi_message where position = 2")
+        .query(Integer.class).single()).as("the rest was not read, so nothing else is said about it").isEqualTo(1);
     assertThat(reply("NORTHLINE", "CONTRL")).contains("UCM+2+ORDERS:D:01B:UN+4+39'");
     await().atMost(SOON).until(() -> raw().size() == 2);
   }

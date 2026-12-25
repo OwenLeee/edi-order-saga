@@ -50,7 +50,7 @@ class FileIntake {
   private static final String UNREADABLE = "UNREADABLE";
   private static final String UNKNOWN_SENDER = "23";
   private static final String TOO_LONG = "39";
-  private static final int LARGEST_TEXT = 500_000;
+  private static final int LARGEST_TEXT = InterchangeReader.LARGEST_MESSAGE;
   /** Kafka takes 1 MiB. Signs that JSON must escape can double the text. */
   private static final int LARGEST_PAYLOAD = 1_000_000;
 
@@ -117,11 +117,12 @@ class FileIntake {
   private MessageVerdict save(RetailerProfile retailer, Receipt receipt, InboundMessage message) {
     String ediMessageId = "%06d-%04d".formatted(receipt.number(), message.position());
     OrdersResult result = OrdersReader.read(message, retailer);
-    List<FormatError> errors = new ArrayList<>(result.errors());
+    List<FormatError> errors = result.errors();
     Envelope<RawMessage> raw = Envelope.of(retailer.name(), result.poNumber().orElse(""), 0, ediMessageId,
         new RawMessage(message.type(), message.singleMessageText()));
     if (isTooLarge(raw)) {
-      errors.addFirst(new FormatError(TOO_LONG, 0, 0, 0, "the message is larger than 500 KB"));
+      // Only the start of it may be here, so what else we found may not be true.
+      errors = List.of(new FormatError(TOO_LONG, 0, 0, 0, "the message is larger than 500 KB"));
     }
 
     jdbc.sql("""

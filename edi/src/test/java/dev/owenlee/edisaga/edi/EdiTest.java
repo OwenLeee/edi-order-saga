@@ -64,6 +64,18 @@ class EdiTest {
   }
 
   @Test
+  void onlyTheStartOfAHugeMessageIsKept() {
+    String huge = "UNH+1+ORDERS:D:01B:UN'" + "FTX+AAI+++TEXT'".repeat(300_000) + "UNT+300002+1'";
+    List<InboundMessage> messages = messagesOf("UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261224:1802+R1'" + huge
+        + "UNH+2+ORDERS:D:01B:UN'UNT+2+2'UNZ+2+R1'");
+
+    assertThat(messages).extracting(InboundMessage::reference).containsExactly("1", "2");
+    assertThat(messages.getFirst().singleMessageText().length())
+        .isBetween(InterchangeReader.LARGEST_MESSAGE, InterchangeReader.LARGEST_MESSAGE + 1_000);
+    assertThat(messages).allSatisfy(m -> assertThat(m.errors()).as("the counts are right").isEmpty());
+  }
+
+  @Test
   void readsTheEnvelope() throws Exception {
     assertThat(InterchangeReader.read(file("orchard.edi"), m -> {}))
         .isEqualTo(new Interchange("ORCHARD", "HARBOR", "OR000001"));

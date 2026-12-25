@@ -1,3 +1,6 @@
+server:
+  address: 127.0.0.1        # the calls that stop and start the translator have no login: only from this machine
+
 spring:
   application:
     name: edi-gateway

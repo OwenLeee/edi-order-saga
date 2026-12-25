@@ -26,6 +26,9 @@ import java.util.function.Consumer;
  */
 public final class InterchangeReader {
 
+  /** Signs in the text of one message. Of a longer one only the start is kept, just more than this. */
+  public static final int LARGEST_MESSAGE = 500_000;
+
   private static final int ENOUGH_FOR_THE_CHARACTER_SET = 200;
 
   private final EDIStreamReader reader;
@@ -38,6 +41,10 @@ public final class InterchangeReader {
   private int messages;
   /** The segments of the message we are in; null between two messages. */
   private List<Segment> open;
+  /** The text of that message as an interchange of its own, without the end. */
+  private StringBuilder alone;
+  /** How many segments that message has so far, those we did not keep included. */
+  private int segments;
 
   private InterchangeReader(EDIStreamReader reader, Consumer<InboundMessage> onMessage) {
     this.reader = reader;
@@ -106,7 +113,10 @@ public final class InterchangeReader {
     switch (segment.tag()) {
       case "UNH" -> {
         endWithoutUnt();
-        open = new ArrayList<>(List.of(at(1, segment)));
+        open = new ArrayList<>();
+        segments = 0;
+        alone = new StringBuilder(separators.una()).append(separators.line("UNB", unb.elements()));
+        add(segment);
       }
       case "UNZ" -> {
         endWithoutUnt();
@@ -116,11 +126,20 @@ public final class InterchangeReader {
         if (open == null) {
           throw unreadable(FormatError.UNSPECIFIED, "segment " + segment.tag() + " stands outside any message");
         }
-        open.add(at(open.size() + 1, segment));
+        add(segment);
         if (segment.tag().equals("UNT")) {
-          handOver(checkUnt());
+          handOver(checkUnt(segment));
         }
       }
+    }
+  }
+
+  /** The segment that goes over the limit is still kept, so that the caller can see that the message is too long. */
+  private void add(Segment segment) {
+    segments++;
+    if (alone.length() <= LARGEST_MESSAGE) {
+      open.add(new Segment(segment.tag(), segments, segment.elements()));
+      alone.append(separators.line(segment.tag(), segment.elements()));
     }
   }
 
@@ -156,36 +175,33 @@ public final class InterchangeReader {
 
   private void endWithoutUnt() {
     if (open != null) {
-      handOver(List.of(new FormatError(FormatError.MISSING, open.size(), 0, 0, "the message has no UNT")));
+      handOver(List.of(new FormatError(FormatError.MISSING, segments, 0, 0, "the message has no UNT")));
     }
   }
 
-  private List<FormatError> checkUnt() {
-    Segment unt = open.getLast();
+  private List<FormatError> checkUnt(Segment unt) {
     List<FormatError> errors = new ArrayList<>();
-    if (!isNumber(unt.get(1, 1), open.size())) {
-      errors.add(new FormatError(FormatError.COUNT_DIFFERS, unt.position(), 1, 0,
-          "UNT counts " + unt.get(1, 1) + " segments, the message has " + open.size()));
+    if (!isNumber(unt.get(1, 1), segments)) {
+      errors.add(new FormatError(FormatError.COUNT_DIFFERS, segments, 1, 0,
+          "UNT counts " + unt.get(1, 1) + " segments, the message has " + segments));
     }
     if (!unt.get(2, 1).equals(open.getFirst().get(1, 1))) {
-      errors.add(new FormatError(FormatError.REFERENCES_DIFFER, unt.position(), 2, 0,
+      errors.add(new FormatError(FormatError.REFERENCES_DIFFER, segments, 2, 0,
           "UNH says " + open.getFirst().get(1, 1) + ", UNT says " + unt.get(2, 1)));
     }
     return errors;
   }
 
   private void handOver(List<FormatError> errors) {
-    List<Segment> segments = List.copyOf(open);
+    List<Segment> kept = List.copyOf(open);
     open = null;
     messages++;
-    Segment unh = segments.getFirst();
+    Segment unh = kept.getFirst();
     String type = String.join(":", unh.get(2, 1), unh.get(2, 2), unh.get(2, 3), unh.get(2, 4));
 
-    StringBuilder alone = new StringBuilder(separators.una()).append(separators.line("UNB", unb.elements()));
-    segments.forEach(s -> alone.append(separators.line(s.tag(), s.elements())));
     alone.append(separators.line("UNZ", List.of(List.of("1"), List.of(interchange.controlReference()))));
 
-    onMessage.accept(new InboundMessage(messages, unh.get(1, 1), type, segments, alone.toString(), errors));
+    onMessage.accept(new InboundMessage(messages, unh.get(1, 1), type, kept, alone.toString(), errors));
   }
 
   /** Null at the end of the file. */
@@ -240,10 +256,6 @@ public final class InterchangeReader {
         found.getOrDefault(Delimiters.DECIMAL, usual.decimal()),
         found.getOrDefault(Delimiters.RELEASE, usual.release()),
         found.getOrDefault(Delimiters.SEGMENT, usual.segment()));
-  }
-
-  private static Segment at(int position, Segment segment) {
-    return new Segment(segment.tag(), position, segment.elements());
   }
 
   private static boolean isNumber(String text, int expected) {

@@ -2,6 +2,7 @@ package dev.owenlee.edisaga.gateway;
 
 import dev.owenlee.edisaga.edi.RetailerProfile;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -30,6 +31,9 @@ import org.springframework.transaction.TransactionException;
 class FileReceiver {
 
   private static final Logger log = LoggerFactory.getLogger(FileReceiver.class);
+
+  /** Bytes. A file name may have 255, and we put numbers in front of it. */
+  private static final int LONGEST_NAME = 200;
 
   private final Folders folders;
   private final FileIntake intake;
@@ -98,11 +102,21 @@ class FileReceiver {
   }
 
   private void moveAway(RetailerProfile retailer, Path file, FileIntake.Receipt receipt) throws IOException {
-    Path archived = folders.archive(retailer).resolve("%06d-%s".formatted(receipt.number(), receipt.fileName()));
+    Path archived = folders.archive(retailer).resolve(
+        "%06d-%s".formatted(receipt.number(), shortened(receipt.fileName())));
     if (receipt.timesReceived() > 1 && Files.exists(archived)) {
       archived = folders.again(retailer).resolve(
-          "%06d-%d-%s".formatted(receipt.number(), receipt.timesReceived(), file.getFileName()));
+          "%06d-%d-%s".formatted(receipt.number(), receipt.timesReceived(), shortened(file.getFileName().toString())));
     }
     Files.move(file, archived, StandardCopyOption.ATOMIC_MOVE);
+  }
+
+  /** Keeps the end, because of the .edi. The number in front of it makes the name unique. */
+  private static String shortened(String name) {
+    int start = 0;
+    while (name.substring(start).getBytes(StandardCharsets.UTF_8).length > LONGEST_NAME) {
+      start = name.offsetByCodePoints(start, 1);
+    }
+    return name.substring(start);
   }
 }
