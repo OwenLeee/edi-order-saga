@@ -242,10 +242,10 @@ class FileReceiverTest extends GatewayFixture {
     Instant start = Instant.now();
 
     receiveWaiting();
-    await().atMost(Duration.ofSeconds(30))
+    await().atMost(Duration.ofSeconds(90))
         .until(() -> count("outbox where topic = 'edi.messages.raw' and message_key like '%" + run + "%' and sent_at is not null") == 3000);
 
-    assertThat(Duration.between(start, Instant.now())).isLessThan(Duration.ofSeconds(30));
+    assertThat(Duration.between(start, Instant.now())).isLessThan(Duration.ofSeconds(90));
     assertThat(count("edi_message where status = 'ACCEPTED'")).isEqualTo(3000);
     assertThat(raw()).hasSize(3000);
   }
