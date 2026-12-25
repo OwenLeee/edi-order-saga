@@ -2,6 +2,7 @@ package dev.owenlee.edisaga.edi;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import dev.owenlee.edisaga.contracts.OutcomeStatus;
@@ -73,6 +74,64 @@ class EdiTest {
     assertThat(messages.getFirst().singleMessageText().length())
         .isBetween(InterchangeReader.LARGEST_MESSAGE, InterchangeReader.LARGEST_MESSAGE + 1_000);
     assertThat(messages).allSatisfy(m -> assertThat(m.errors()).as("the counts are right").isEmpty());
+  }
+
+  @Test
+  void whatWeSayAboutAMessageStaysShort() {
+    String signs = "\uD83D\uDE00".repeat(150);      // 150 signs that take two chars each
+    assertThat(new FormatError("12", 1, 0, 0, "x".repeat(5_000)).text()).isEqualTo("x".repeat(200));
+    assertThat(new FormatError("12", 1, 0, 0, signs).text()).isEqualTo(signs.substring(0, 200));
+    assertThat(new FormatError("12", 1, 0, 0, "x" + signs).text()).as("no half sign at the end")
+        .isEqualTo("x" + signs.substring(0, 198));
+    assertThat(new FormatError("12", 1, 0, 0, signs.substring(0, 200)).text()).hasSize(200);
+
+    assertThat(new MessageVerdict("1", "ORDERS", List.of(new FormatError("12", 5, 1, 2, "a text"))).errors())
+        .as("the answer needs only the code and the place").containsExactly(new FormatError("12", 5, 1, 2, ""));
+  }
+
+  @Test
+  void aMessageWithAVeryLongReferenceIsRefused() throws Exception {
+    String reference = "R".repeat(36);
+    String text = file("northline.edi").replace("UNH+1+", "UNH+" + reference + "+").replaceAll("(UNT\\+\\d+\\+)1'",
+        "$1" + reference + "'");
+
+    assertThat(messagesOf(text).getFirst().reference()).isEqualTo("R".repeat(35));
+    assertThat(readOne(text, RetailerProfile.NORTHLINE).errors())
+        .extracting(FormatError::code, FormatError::segment, FormatError::element).containsExactly(tuple("12", 1, 1));
+    assertThat(readOne(text.replace(reference, reference.substring(1)), RetailerProfile.NORTHLINE).order()).isPresent();
+  }
+
+  @Test
+  void onlyTheStartOfAVeryLongTypeIsKept() {
+    String type = "T".repeat(4_000);
+    InboundMessage message = messagesOf("UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261224:1802+R1'UNH+1+" + type + ":" + type
+        + "'UNT+2+1'UNZ+1+R1'").getFirst();
+
+    assertThat(message.type()).isEqualTo("T".repeat(35));
+    assertThat(codes(OrdersReader.read(message, RetailerProfile.NORTHLINE))).containsExactly("14");
+  }
+
+  @Test
+  void atMostAThousandMistakesAreCollected() {
+    String lines = "LIN'".repeat(5_000);
+    OrdersResult result = readOne("UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261224:1802+R1'UNH+1+ORDERS:D:01B:UN'" + lines
+        + "UNT+5002+1'UNZ+1+R1'", RetailerProfile.NORTHLINE);
+
+    assertThat(result.errors()).hasSize(1_000);
+    assertThat(result.order()).isEmpty();
+  }
+
+  @Test
+  void aVeryLongEnvelopeIsRefusedAndNamed() {
+    String start = "UNB+UNOC:3+NORTHLINE:ZZ+HARBOR:ZZ+261224:1802+R1+";
+    String rest = "'UNH+1+ORDERS:D:01B:UN'UNT+2+1'UNZ+1+R1'";
+
+    assertThat(messagesOf(start + "x".repeat(1_000 - start.length() - 1) + rest)).hasSize(1);
+    assertThatThrownBy(() -> InterchangeReader.read(start + "x".repeat(1_000 - start.length()) + rest, m -> { }))
+        .isInstanceOfSatisfying(UnreadableFileException.class, e -> {
+          assertThat(e.code()).isEqualTo("18");
+          assertThat(e.interchange()).contains(new Interchange("NORTHLINE", "HARBOR", "R1"));
+        });
   }
 
   /** Repeats a text as often as asked and counts how much of it was really read. */

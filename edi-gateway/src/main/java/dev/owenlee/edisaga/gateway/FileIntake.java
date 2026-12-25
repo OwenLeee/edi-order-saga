@@ -55,8 +55,6 @@ class FileIntake {
   private static final int LARGEST_PAYLOAD = 1_000_000;
   /** Bytes. About 125,000 orders with one line. */
   private static final long LARGEST_FILE = 25_000_000;
-  /** Of one message. Whoever makes more has one mistake in a program, not a thousand in an order. */
-  private static final int MOST_MISTAKES = 1_000;
   /** Messages and mistakes of one file. They are in memory together until the CONTRL is written. */
   private static final int MOST_FINDINGS = 200_000;
 
@@ -139,7 +137,7 @@ class FileIntake {
   private MessageVerdict save(RetailerProfile retailer, Receipt receipt, InboundMessage message) {
     String ediMessageId = "%06d-%04d".formatted(receipt.number(), message.position());
     OrdersResult result = OrdersReader.read(message, retailer);
-    List<FormatError> errors = result.errors().stream().limit(MOST_MISTAKES).toList();
+    List<FormatError> errors = result.errors();
     Envelope<RawMessage> raw = Envelope.of(retailer.name(), result.poNumber().orElse(""), 0, ediMessageId,
         new RawMessage(message.type(), message.singleMessageText()));
     if (isTooLarge(raw)) {

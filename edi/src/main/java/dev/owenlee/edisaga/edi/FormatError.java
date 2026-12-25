@@ -22,4 +22,23 @@ public record FormatError(String code, int segment, int element, int component, 
   static final String COUNT_DIFFERS = "29";
   static final String NO_MESSAGE = "32";
   static final String TOO_MANY = "35";
+
+  private static final int LONGEST_TEXT = 200;
+
+  /** The text often quotes the file, and a value there can have thousands of signs. */
+  public FormatError {
+    text = cut(text, LONGEST_TEXT);
+  }
+
+  FormatError withoutText() {
+    return new FormatError(code, segment, element, component, "");
+  }
+
+  /** At most so many chars, and never half of a sign that takes two. */
+  static String cut(String text, int longest) {
+    if (text.length() <= longest) {
+      return text;
+    }
+    return text.substring(0, Character.isHighSurrogate(text.charAt(longest - 1)) ? longest - 1 : longest);
+  }
 }

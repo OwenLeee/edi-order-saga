@@ -32,6 +32,12 @@ public final class InterchangeReader {
   /** Signs in one segment. A longer one has lost its end, and the rest of the file must not pile up in memory. */
   private static final int LARGEST_SEGMENT = 50_000;
 
+  /** Signs in the UNB line, which is copied in front of every message. The standard allows a little over 200. */
+  private static final int LONGEST_UNB = 1_000;
+
+  /** Signs that we keep of a reference or a type. The standard allows 14 for the one and fewer than 35 for the other. */
+  static final int LONGEST_NAME = 35;
+
   private static final int ENOUGH_FOR_THE_CHARACTER_SET = 200;
 
   private final EDIStreamReader reader;
@@ -156,6 +162,9 @@ public final class InterchangeReader {
         || interchange.controlReference().isBlank()) {
       throw unreadable(FormatError.MISSING, "UNB has no sender, no recipient or no control reference");
     }
+    if (separators.line("UNB", unb.elements()).stripTrailing().length() > LONGEST_UNB) {
+      throw unreadable(FormatError.UNSPECIFIED, "the UNB line has more than " + LONGEST_UNB + " signs");
+    }
     if (!unb.get(1, 1).matches("UNO[ABCWY]")) {
       throw unreadable(FormatError.SYNTAX_NOT_SUPPORTED, "character set " + unb.get(1, 1) + " is not supported");
     }
@@ -211,7 +220,8 @@ public final class InterchangeReader {
 
     alone.append(separators.line("UNZ", List.of(List.of("1"), List.of(interchange.controlReference()))));
 
-    onMessage.accept(new InboundMessage(messages, unh.get(1, 1), type, kept, alone.toString(), errors));
+    onMessage.accept(new InboundMessage(messages, FormatError.cut(unh.get(1, 1), LONGEST_NAME),
+        FormatError.cut(type, LONGEST_NAME), kept, alone.toString(), errors));
   }
 
   /** Null at the end of the file. */

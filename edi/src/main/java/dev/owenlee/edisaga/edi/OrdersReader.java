@@ -13,7 +13,9 @@ import java.util.Set;
 public final class OrdersReader {
 
   static final String TYPE = "ORDERS:D:01B:UN";
-  private static final int LONGEST_NAME = 35;
+  private static final int LONGEST_NAME = InterchangeReader.LONGEST_NAME;
+  /** Of one message. Whoever makes more has one mistake in a program, not a thousand in an order. */
+  private static final int MOST_MISTAKES = 1_000;
 
   private final RetailerProfile retailer;
   private final List<Segment> segments;
@@ -44,8 +46,11 @@ public final class OrdersReader {
   }
 
   private OrdersResult read(InboundMessage message) {
-    if (message.reference().isBlank()) {
+    String reference = segments.getFirst().get(1, 1);
+    if (reference.isBlank()) {
       error(FormatError.MISSING, segments.getFirst(), 1, 0, "the message has no reference");
+    } else if (!isName(reference)) {
+      error(FormatError.MALFORMED, segments.getFirst(), 1, 0, notAName("reference"));
     }
     if (!message.type().equals(TYPE)) {
       error(FormatError.NOT_SUPPORTED, segments.getFirst(), 2, 0, message.type() + " is not supported, " + TYPE + " is");
@@ -233,12 +238,19 @@ public final class OrdersReader {
       error(FormatError.MISSING, segment, element, component, "the " + what + " is missing");
       return null;
     }
-    if (value.length() > LONGEST_NAME || value.chars().anyMatch(Character::isISOControl)) {
-      error(FormatError.MALFORMED, segment, element, component,
-          "the " + what + " is longer than " + LONGEST_NAME + " characters or holds unprintable ones");
+    if (!isName(value)) {
+      error(FormatError.MALFORMED, segment, element, component, notAName(what));
       return null;
     }
     return value;
+  }
+
+  private static boolean isName(String value) {
+    return value.length() <= LONGEST_NAME && value.chars().noneMatch(Character::isISOControl);
+  }
+
+  private static String notAName(String what) {
+    return "the " + what + " is longer than " + LONGEST_NAME + " characters or holds unprintable ones";
   }
 
   /** 0 when it is wrong. */
@@ -282,6 +294,8 @@ public final class OrdersReader {
   }
 
   private void error(String code, Segment segment, int element, int component, String text) {
-    errors.add(new FormatError(code, segment.position(), element, component, text));
+    if (errors.size() < MOST_MISTAKES) {
+      errors.add(new FormatError(code, segment.position(), element, component, text));
+    }
   }
 }
