@@ -12,6 +12,7 @@ spring:
         allow.auto.create.topics: false
     listener:
       ack-mode: record                # the offset is committed after the listener, so after the database commit
+      immediate-stop: true            # after the message at hand; the rest is read again later
     producer:
       acks: all
       key-serializer: org.apache.kafka.common.serialization.StringSerializer

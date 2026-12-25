@@ -83,7 +83,7 @@ abstract class GatewayFixture {
   void startClean() {
     topics = new TopicReader(broker.getBootstrapServers());
     deleteEverythingIn(DATA, false);
-    jdbc.sql("truncate received_file, edi_message, reply_file cascade").update();
+    jdbc.sql("truncate received_file, edi_message, reply_file, translation cascade").update();
   }
 
   String po(String number) {

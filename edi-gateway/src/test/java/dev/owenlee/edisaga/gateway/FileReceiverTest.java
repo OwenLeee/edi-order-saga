@@ -89,7 +89,7 @@ class FileReceiverTest extends GatewayFixture {
     assertThat(count("received_file")).isEqualTo(1);
     assertThat(count("received_file where times_received = 2")).isEqualTo(1);
     assertThat(count("edi_message")).isEqualTo(2);
-    assertThat(count("outbox where message_key like '%" + run + "%'")).isEqualTo(2);
+    assertThat(count("outbox where topic = 'edi.messages.raw' and message_key like '%" + run + "%'")).isEqualTo(2);
     assertThat(reply("NORTHLINE", "CONTRL")).isEqualTo(answer);
     assertThat(namesIn("inbox", "NORTHLINE")).isEmpty();
     assertThat(namesIn("archive", "NORTHLINE")).hasSize(1);
@@ -111,7 +111,7 @@ class FileReceiverTest extends GatewayFixture {
 
     assertThat(count("received_file where times_received = 2")).isEqualTo(1);
     assertThat(count("edi_message")).isEqualTo(2);
-    assertThat(count("outbox where message_key like '%" + run + "%'")).isEqualTo(2);
+    assertThat(count("outbox where topic = 'edi.messages.raw' and message_key like '%" + run + "%'")).isEqualTo(2);
     assertThat(reply("NORTHLINE", "CONTRL")).isEqualTo(answer);
     assertThat(namesIn("inbox", "NORTHLINE")).isEmpty();
     // The archive is what reconcile counts, so the file must end up where it would have been without the crash.
@@ -164,7 +164,7 @@ class FileReceiverTest extends GatewayFixture {
         .containsExactly("UNREADABLE", "UNREADABLE", "REF1", "REF1");
     assertThat(count("received_file where error_code = '18' and error_text <> ''")).isEqualTo(3);
     assertThat(count("edi_message")).as("nothing of the cut-off file is taken in").isEqualTo(1);
-    assertThat(count("outbox where message_key like '%" + run + "%'")).isEqualTo(1);
+    assertThat(count("outbox where topic = 'edi.messages.raw' and message_key like '%" + run + "%'")).isEqualTo(1);
     assertThat(namesIn("outbox", "NORTHLINE")).hasSize(4);
     for (String name : namesIn("outbox", "NORTHLINE").subList(0, 2)) {
       assertThat(Files.readString(DATA.resolve("outbox/NORTHLINE").resolve(name)))
@@ -207,7 +207,7 @@ class FileReceiverTest extends GatewayFixture {
 
     receiver.receiveWaiting();
     await().atMost(Duration.ofSeconds(30))
-        .until(() -> count("outbox where message_key like '%" + run + "%' and sent_at is not null") == 3000);
+        .until(() -> count("outbox where topic = 'edi.messages.raw' and message_key like '%" + run + "%' and sent_at is not null") == 3000);
 
     assertThat(Duration.between(start, Instant.now())).isLessThan(Duration.ofSeconds(30));
     assertThat(count("edi_message where status = 'ACCEPTED'")).isEqualTo(3000);

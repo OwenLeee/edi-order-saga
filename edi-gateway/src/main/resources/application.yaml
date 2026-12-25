@@ -14,3 +14,4 @@ spring:
 edisaga:
   data-dir: data            # holds inbox, outbox and archive
   quiet-time: 1s            # a file that changed more recently may still be on its way
+  overdue-after: 10m        # an accepted order without an answer for this long is an error
