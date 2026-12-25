@@ -25,7 +25,8 @@ WORKDIR /app
 # A service that runs out of memory stops at once and is started again, instead of living on half broken.
 FROM program AS edi-gateway
 COPY --from=build /src/edi-gateway/target/edi-gateway-*.jar app.jar
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
+# Less heap than the others: large files need up to 300 MB of network buffers and the like next to it.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=40", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
 
 FROM program AS order
 COPY --from=build /src/order/target/order-*.jar app.jar

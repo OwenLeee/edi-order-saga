@@ -67,6 +67,7 @@ services:
 
   edi-gateway:
     <<: *service
+    mem_limit: 768m      # it may have several large files in hand at once
     build: { context: ., target: edi-gateway }
     user: ${DEMO_USER:-1000:1000}
     environment:
