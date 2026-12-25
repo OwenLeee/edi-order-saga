@@ -114,10 +114,17 @@ class OrderFlow {
   private void end(PurchaseOrder order, Envelope<?> cause, OrderState state, String reason) {
     orders.update(order.id(), state, order.version(), reason);
     OrderOutcome outcome = outcomeOf(state, reason);
-    List<String> waiting = orders.takeAwaitingAnswer(order.id());
-    waiting.forEach(ediMessageId -> answer(cause, ediMessageId, order.version(), outcome));
-    orders.note(order.id(), state.name(),
-        (reason == null ? "" : reason + ", ") + "answered " + String.join(", ", waiting));
+    // A retailer can send the same order any number of times while inventory is down.
+    List<String> first = List.of();
+    int answered = 0;
+    for (List<String> waiting = orders.takeAwaitingAnswer(order.id()); !waiting.isEmpty();
+         waiting = orders.takeAwaitingAnswer(order.id())) {
+      waiting.forEach(ediMessageId -> answer(cause, ediMessageId, order.version(), outcome));
+      first = answered == 0 ? waiting.subList(0, Math.min(5, waiting.size())) : first;
+      answered += waiting.size();
+    }
+    orders.note(order.id(), state.name(), (reason == null ? "" : reason + ", ") + "answered "
+        + String.join(", ", first) + (answered > first.size() ? " and " + (answered - first.size()) + " more" : ""));
   }
 
   private void answer(Envelope<?> about, String ediMessageId, int version, OrderOutcome outcome) {

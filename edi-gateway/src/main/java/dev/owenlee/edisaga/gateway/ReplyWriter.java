@@ -32,16 +32,20 @@ class ReplyWriter {
     this.folders = folders;
   }
 
-  private record Reply(long id, String retailer, String fileName, String content) {}
+  private record Reply(long id, String retailer, String fileName) {}
 
-  /** Writes every waiting answer. When a retailer's folder fails, the others go on. Returns how many were written. */
+  /**
+   * Writes every waiting answer. When a retailer's folder fails, the others go on. Returns how many were written.
+   *
+   * <p>Only one text is in memory at a time: an answer can have several MB, and any number of them may be waiting.
+   */
   synchronized int writeWaiting() {
     int written = 0;
     Set<String> failed = new HashSet<>();
     List<Reply> batch;
     do {
       batch = jdbc.sql("""
-              select id, retailer, file_name, content from reply_file
+              select id, retailer, file_name from reply_file
               where written_at is null and retailer <> all (?)
               order by id limit ?""")
           .params(failed.toArray(String[]::new), BATCH)
@@ -59,8 +63,10 @@ class ReplyWriter {
   private boolean write(Reply reply, Set<String> failed) {
     Path folder = folders.outbox(reply.retailer());
     Path unfinished = folder.resolve(reply.fileName() + ".tmp");
+    String content = jdbc.sql("select content from reply_file where id = ?").param(reply.id())
+        .query(String.class).single();
     try {
-      Files.writeString(unfinished, reply.content(), StandardCharsets.ISO_8859_1);
+      Files.writeString(unfinished, content, StandardCharsets.ISO_8859_1);
       Files.move(unfinished, folder.resolve(reply.fileName()), StandardCopyOption.ATOMIC_MOVE);
     } catch (IOException e) {
       failed.add(reply.retailer());

@@ -162,18 +162,27 @@ class TranslationTest extends GatewayFixture {
   void overdueUntilTheAnswerIsReallyWritten() throws Exception {
     List<String> ids = takeIn("1", "2");
     String old = ids.getFirst();
-    assertThat(watch.overdue()).isEmpty();
+    assertThat(watch.overdue().number()).isZero();
     jdbc.sql("update edi_message set received_at = now() - interval '11 minutes' where edi_message_id = ?")
         .param(old).update();
-    assertThat(watch.overdue()).containsExactly(old);
+    assertThat(watch.overdue().oldest()).containsExactly(old);
 
     send(Topics.ORDER_OUTCOMES, Envelope.of("NORTHLINE", po("1"), 0, old,
         new OrderOutcome(OutcomeStatus.ACCEPTED, null)));
     await().atMost(SOON).until(() -> count("reply_file where kind = 'ORDRSP'") == 1);
-    assertThat(watch.overdue()).as("the answer is saved but its file is not there yet").containsExactly(old);
+    assertThat(watch.overdue().oldest()).as("the answer is saved but its file is not there yet").containsExactly(old);
 
     replies.writeWaiting();
-    assertThat(watch.overdue()).isEmpty();
+    assertThat(watch.overdue().number()).isZero();
+  }
+
+  @Test
+  void onlyTheOldestOverdueMessagesAreReadAndAllAreCounted() throws Exception {
+    List<String> ids = takeIn("1", "2", "3", "4", "5", "6", "7");
+    jdbc.sql("update edi_message set received_at = now() - interval '1 hour' - position * interval '1 minute'").update();
+
+    assertThat(watch.overdue().number()).isEqualTo(7);
+    assertThat(watch.overdue().oldest()).containsExactlyElementsOf(ids.reversed().subList(0, 5));
   }
 
   @Test

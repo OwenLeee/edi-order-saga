@@ -10,6 +10,7 @@ import dev.owenlee.edisaga.edi.EdiOrder;
 import dev.owenlee.edisaga.edi.EdiOrderLine;
 import dev.owenlee.edisaga.edi.InterchangeReader;
 import dev.owenlee.edisaga.edi.OrdersWriter;
+import dev.owenlee.edisaga.edi.RetailerProfile;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -314,7 +315,7 @@ class FileReceiverTest extends GatewayFixture {
   void aReplyThatCannotBeWrittenIsTriedAgain() throws Exception {
     Path outbox = DATA.resolve("outbox/NORTHLINE");
     drop("NORTHLINE", "a.edi", orders(NORTHLINE, "1"));
-    drop("ORCHARD", "a.edi", orders(dev.owenlee.edisaga.edi.RetailerProfile.ORCHARD, "1"));
+    drop("ORCHARD", "a.edi", orders(RetailerProfile.ORCHARD, "1"));
     receiveWaiting();
     Files.setPosixFilePermissions(outbox, PosixFilePermissions.fromString("r-xr-xr-x"));
     try {
@@ -329,6 +330,30 @@ class FileReceiverTest extends GatewayFixture {
     assertThat(count("reply_file where written_at is null")).isZero();
     InterchangeReader.read(reply("NORTHLINE", "CONTRL"), m -> assertThat(m.type()).startsWith("CONTRL"));
     assertThat(namesIn("outbox", "NORTHLINE")).hasSize(1);
+  }
+
+  @Test
+  void manyLargeAnswersThatWaitDoNotFillTheMemory() throws Exception {
+    Path outbox = DATA.resolve("outbox/NORTHLINE");
+    drop("NORTHLINE", "a.edi", orders(NORTHLINE, "1"));
+    drop("ORCHARD", "a.edi", orders(RetailerProfile.ORCHARD, "1"));
+    Files.setPosixFilePermissions(outbox, PosixFilePermissions.fromString("r-xr-xr-x"));
+    try {
+      receiveWaiting();
+      // 400 MB, more than the whole heap, and all of it before the answer for the other retailer
+      jdbc.sql("""
+          insert into reply_file (retailer, file_name, kind, receipt_no, content)
+          select 'NORTHLINE', 'LARGE-' || i, 'CONTRL', receipt_no, repeat('x', 4000000)
+          from received_file, generate_series(1, 100) i where retailer = 'NORTHLINE'""").update();
+      jdbc.sql("update reply_file set id = default where retailer = 'ORCHARD'").update();
+
+      assertThat(replies.writeWaiting()).as("the other retailer gets its answer").isEqualTo(1);
+    } finally {
+      Files.setPosixFilePermissions(outbox, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    assertThat(replies.writeWaiting()).isEqualTo(101);
+    assertThat(Files.size(outbox.resolve("LARGE-100"))).isEqualTo(4_000_000);
   }
 
   private static String sha256(Path file) throws Exception {

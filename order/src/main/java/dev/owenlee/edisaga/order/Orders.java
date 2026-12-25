@@ -54,9 +54,12 @@ class Orders {
         .params(ediMessageId, id).update();
   }
 
-  /** The messages that wait for this order's end. They no longer wait after this. */
+  /** The next messages that wait for this order's end, at most 1000. They no longer wait after this. */
   List<String> takeAwaitingAnswer(long id) {
-    return jdbc.sql("delete from awaiting_answer where order_id = ? returning edi_message_id")
+    return jdbc.sql("""
+            delete from awaiting_answer where edi_message_id in (
+              select edi_message_id from awaiting_answer where order_id = ? order by edi_message_id limit 1000)
+            returning edi_message_id""")
         .param(id).query(String.class).list().stream().sorted().toList();
   }
 

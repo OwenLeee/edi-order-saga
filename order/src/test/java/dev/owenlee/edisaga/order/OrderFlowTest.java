@@ -165,6 +165,22 @@ class OrderFlowTest {
   }
 
   @Test
+  void everyoneIsAnsweredWhenVeryManyWait() {
+    flow.orderReceived(order("000001-0001", ORDER));
+    jdbc.sql("""
+        insert into awaiting_answer (edi_message_id, order_id)
+        select '000002-' || lpad(i::text, 4, '0'), id from purchase_order, generate_series(1, 2500) i""").update();
+
+    flow.inventoryReplied(reply(1, RESERVED));
+
+    assertThat(outcomes()).hasSize(2501).extracting(Envelope::ediMessageId).doesNotHaveDuplicates();
+    assertThat(outcomes()).extracting(Envelope::body).containsOnly(ACCEPTED);
+    assertThat(jdbc.sql("select count(*) from awaiting_answer").query(Integer.class).single()).isZero();
+    assertThat(jdbc.sql("select detail from timeline where step = 'CONFIRMED'").query(String.class).single())
+        .startsWith("answered 000001-0001, 000002-0001").endsWith(" and 2496 more");
+  }
+
+  @Test
   void aConfirmedOrderSentAgainAfterItsCancelDateIsStillAccepted() {
     Instant soon = Instant.now().plusSeconds(1);
     OrderReceived shortLived = new OrderReceived(soon, ORDER.lines());

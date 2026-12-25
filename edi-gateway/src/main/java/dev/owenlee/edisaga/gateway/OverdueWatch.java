@@ -2,6 +2,7 @@ package dev.owenlee.edisaga.gateway;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -26,24 +27,32 @@ class OverdueWatch {
     this.overdueAfter = overdueAfter;
   }
 
-  /** Ids of accepted messages without an answer file that was really written, oldest first. */
-  List<String> overdue() {
-    return jdbc.sql("""
-            select edi_message_id from edi_message m
+  /** @param oldest ids of the first few */
+  record Overdue(long number, List<String> oldest) {}
+
+  /** Accepted messages without an answer file that was really written. There may be very many. */
+  Overdue overdue() {
+    var number = new AtomicLong();
+    List<String> oldest = jdbc.sql("""
+            select edi_message_id, count(*) over () as number from edi_message m
             where status = 'ACCEPTED' and received_at < now() - make_interval(secs => ?)
               and not exists (select 1 from reply_file r
                               where r.edi_message_id = m.edi_message_id and r.kind = 'ORDRSP'
                                 and r.written_at is not null)
-            order by received_at, edi_message_id""")
-        .param(overdueAfter.toMillis() / 1000.0).query(String.class).list();
+            order by received_at, edi_message_id limit 5""")
+        .param(overdueAfter.toMillis() / 1000.0).query((row, i) -> {
+          number.set(row.getLong("number"));
+          return row.getString("edi_message_id");
+        }).list();
+    return new Overdue(number.get(), oldest);
   }
 
   @Scheduled(fixedDelay = 60_000)
   void check() {
-    List<String> overdue = overdue();
-    if (!overdue.isEmpty()) {
-      log.error("{} accepted messages have had no answer for more than {}: {}", overdue.size(), overdueAfter,
-          overdue.subList(0, Math.min(5, overdue.size())));
+    Overdue overdue = overdue();
+    if (overdue.number() > 0) {
+      log.error("{} accepted messages have had no answer for more than {}, the oldest are {}", overdue.number(),
+          overdueAfter, overdue.oldest());
     }
   }
 }

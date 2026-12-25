@@ -64,6 +64,14 @@
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
       </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <!-- The heap that the container gives the gateway: 40 % of 768 MB. What piles up in memory fails a test. -->
+          <argLine>-Xmx307m</argLine>
+        </configuration>
+      </plugin>
     </plugins>
   </build>
 </project>
