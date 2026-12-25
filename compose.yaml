@@ -120,6 +120,10 @@ services:
       KAFKA_CLUSTERS_0_READONLY: "true"
     ports:
       - 127.0.0.1:57080:8080
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/actuator/health"]
+      interval: 3s
+      retries: 40
 
 volumes:
   postgres:

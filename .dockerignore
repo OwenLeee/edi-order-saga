@@ -7,3 +7,8 @@
 data
 docs
 break
+*.md
+LICENSE
+compose.yaml
+demo
+postgres

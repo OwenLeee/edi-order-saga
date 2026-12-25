@@ -115,7 +115,8 @@ final class Databases implements AutoCloseable {
   /** What the gateway knows about a PO: which file and place each message came from, and when it was answered. */
   List<Event> gatewayEvents(String retailer, String poNumber) throws SQLException {
     List<Event> events = new ArrayList<>(query(gateway, """
-            select m.received_at, m.edi_message_id, f.file_name, m.position, m.status, m.errors::text
+            select m.received_at, m.edi_message_id, f.file_name, m.position, m.status,
+                   (select string_agg(e ->> 'text' || ' (' || (e ->> 'code') || ')', '; ') from jsonb_array_elements(m.errors) e)
             from edi_message m join received_file f using (receipt_no)
             where f.retailer = ? and m.po_number = ?""",
         row -> new Event(time(row), "FILE RECEIVED", "message %s: %s, number %d in the file%s".formatted(
