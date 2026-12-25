@@ -41,7 +41,7 @@ class TranslationTest extends GatewayFixture {
   /** Takes a file with these orders in and returns the ids of its messages. */
   private List<String> takeIn(String... numbers) throws Exception {
     drop("NORTHLINE", "a.edi", orders(NORTHLINE, numbers));
-    receiver.receiveWaiting();
+    receiveWaiting();
     replies.writeWaiting();
     return jdbc.sql("select edi_message_id from edi_message order by position").query(String.class).list();
   }
@@ -70,7 +70,7 @@ class TranslationTest extends GatewayFixture {
   @Test
   void anOrderFileIsTranslated() throws Exception {
     drop("BAYSIDE", "a.edi", orders(BAYSIDE, "1"));
-    receiver.receiveWaiting();
+    receiveWaiting();
     String id = jdbc.sql("select edi_message_id from edi_message").query(String.class).single();
 
     await().atMost(SOON).until(() -> translated().size() == 1);
@@ -104,7 +104,7 @@ class TranslationTest extends GatewayFixture {
     String po = "PO+77'A" + run;
     drop("NORTHLINE", "a.edi", OrdersWriter.write(NORTHLINE, "REF1", Instant.now(),
         List.of(new EdiOrder(po, CANCEL_AT, order(NORTHLINE, "1").lines()))));
-    receiver.receiveWaiting();
+    receiveWaiting();
 
     await().atMost(SOON).until(() -> translated().size() == 1);
     assertThat(translated().getFirst().poNumber()).isEqualTo(po);

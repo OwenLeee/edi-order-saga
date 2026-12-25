@@ -86,6 +86,11 @@ abstract class GatewayFixture {
     jdbc.sql("truncate received_file, edi_message, reply_file, translation cascade").update();
   }
 
+  /** One round for every retailer. Returns how many files were taken in. */
+  int receiveWaiting() {
+    return Arrays.stream(RetailerProfile.values()).mapToInt(receiver::receiveFrom).sum();
+  }
+
   String po(String number) {
     return run + "-" + number;
   }

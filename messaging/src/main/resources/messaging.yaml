@@ -10,6 +10,7 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       properties:
         allow.auto.create.topics: false
+        session.timeout.ms: 15000     # after a kill the next one gets the partitions in 15 s, not in 45
     listener:
       ack-mode: record                # the offset is committed after the listener, so after the database commit
       immediate-stop: true            # after the message at hand; the rest is read again later
@@ -25,4 +26,4 @@ spring:
   task:
     scheduling:
       pool:
-        size: 4                       # a slow job must not hold up the outbox
+        size: 8                       # more than any service has jobs: a slow one must not hold up the others

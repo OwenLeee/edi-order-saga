@@ -49,7 +49,6 @@ class FileIntake {
 
   private static final String UNREADABLE = "UNREADABLE";
   private static final String UNKNOWN_SENDER = "23";
-  private static final String TOO_LONG = "39";
   private static final int LARGEST_TEXT = InterchangeReader.LARGEST_MESSAGE;
   /** Kafka takes 1 MiB. Signs that JSON must escape can double the text. */
   private static final int LARGEST_PAYLOAD = 1_000_000;
@@ -69,19 +68,20 @@ class FileIntake {
   /** @param fileName the name the file had when we first saw it */
   record Receipt(long number, int timesReceived, String fileName) {}
 
+  /** @param fileName the name that the retailer gave the file */
   @Transactional(rollbackFor = Exception.class)
-  Receipt takeIn(RetailerProfile retailer, Path file) throws IOException {
+  Receipt takeIn(RetailerProfile retailer, Path file, String fileName) throws IOException {
     BasicFileAttributes before = Files.readAttributes(file, BasicFileAttributes.class);
     Receipt receipt = jdbc.sql("""
             insert into received_file (retailer, file_name, sha256, control_reference, status, message_count)
             values (?, ?, ?, ?, 'TAKEN_IN', 0)
             on conflict (retailer, sha256) do update set times_received = received_file.times_received + 1
             returning receipt_no as number, times_received, file_name""")
-        .params(retailer.name(), file.getFileName().toString(), sha256(file), UNREADABLE)
+        .params(retailer.name(), fileName, sha256(file), UNREADABLE)
         .query(Receipt.class).single();
     if (receipt.timesReceived() > 1) {
       jdbc.sql("update reply_file set written_at = null where receipt_no = ?").param(receipt.number()).update();
-      log.info("{} from {} is file {} again, its answers are written again", file.getFileName(), retailer,
+      log.info("{} from {} is file {} again, its answers are written again", fileName, retailer,
           receipt.number());
       return receipt;
     }
@@ -122,7 +122,12 @@ class FileIntake {
         new RawMessage(message.type(), message.singleMessageText()));
     if (isTooLarge(raw)) {
       // Only the start of it may be here, so what else we found may not be true.
-      errors = List.of(new FormatError(TOO_LONG, 0, 0, 0, "the message is larger than 500 KB"));
+      errors = List.of(wholeMessage("the message is larger than 500 KB"));
+    } else if (errors.isEmpty() && !OrdersReader.readAgain(raw.body().text(), retailer).equals(result.order())) {
+      // The translator would read something else than we did, or nothing. Better a clear no now than no answer later.
+      log.error("Message {} is refused although it looks right, because we cannot pass it on unchanged. That is our"
+          + " mistake", ediMessageId);
+      errors = List.of(wholeMessage("we cannot pass this message on"));
     }
 
     jdbc.sql("""
@@ -137,6 +142,10 @@ class FileIntake {
       outbox.add(Topics.EDI_RAW, raw);
     }
     return new MessageVerdict(message.reference(), message.type(), errors);
+  }
+
+  private static FormatError wholeMessage(String text) {
+    return new FormatError(FormatError.UNSPECIFIED, 0, 0, 0, text);
   }
 
   private boolean isTooLarge(Envelope<RawMessage> raw) {

@@ -5,16 +5,10 @@ import dev.owenlee.edisaga.contracts.OrderReceived;
 import dev.owenlee.edisaga.contracts.RawMessage;
 import dev.owenlee.edisaga.contracts.Topics;
 import dev.owenlee.edisaga.edi.EdiOrder;
-import dev.owenlee.edisaga.edi.InboundMessage;
-import dev.owenlee.edisaga.edi.InterchangeReader;
 import dev.owenlee.edisaga.edi.OrdersReader;
-import dev.owenlee.edisaga.edi.OrdersResult;
 import dev.owenlee.edisaga.edi.RetailerProfile;
-import dev.owenlee.edisaga.edi.UnreadableFileException;
 import dev.owenlee.edisaga.messaging.Outbox;
 import dev.owenlee.edisaga.messaging.ProcessedMessages;
-import java.util.ArrayList;
-import java.util.List;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,14 +51,7 @@ class Translation {
 
   /** The message was checked when its file came in, so any error here is a mistake of ours. */
   private static EdiOrder read(Envelope<RawMessage> raw) {
-    List<InboundMessage> messages = new ArrayList<>();
-    try {
-      InterchangeReader.read(raw.body().text(), messages::add);
-    } catch (UnreadableFileException e) {
-      throw new IllegalArgumentException("message " + raw.ediMessageId() + " cannot be read", e);
-    }
-    OrdersResult result = OrdersReader.read(messages.getFirst(), RetailerProfile.valueOf(raw.retailer()));
-    return result.order().orElseThrow(() -> new IllegalArgumentException(
-        "message " + raw.ediMessageId() + " was accepted but has errors: " + result.errors()));
+    return OrdersReader.readAgain(raw.body().text(), RetailerProfile.valueOf(raw.retailer())).orElseThrow(() ->
+        new IllegalArgumentException("message " + raw.ediMessageId() + " was accepted but cannot be read"));
   }
 }

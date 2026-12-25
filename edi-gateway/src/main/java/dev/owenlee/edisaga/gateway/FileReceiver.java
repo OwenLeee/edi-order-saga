@@ -8,24 +8,30 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Arrays;
+import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.RecoverableDataAccessException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.TransactionException;
 
 /**
  * Looks for files in the inbox. The files of one retailer are read one after the other, oldest first, because a later
- * file may be about an order in an earlier one. The retailers do not wait for each other.
+ * file may be about an order in an earlier one. Every retailer has rounds of its own, so none waits for another.
+ *
+ * <p>A file is first moved out of the inbox, then read, then moved to the archive. In the inbox the retailer could
+ * replace it at any moment, and we would archive a file that nobody has read.
  */
 @Component
 class FileReceiver {
@@ -38,8 +44,9 @@ class FileReceiver {
   private final Folders folders;
   private final FileIntake intake;
   private final Duration quietTime;
-  /** Files we could not read and have complained about, so that the log is not filled with the same line. */
+  /** Files that we have complained about, so that the log is not filled with the same line. */
   private final Set<Waiting> complained = ConcurrentHashMap.newKeySet();
+  private final AtomicLong lastMoved = new AtomicLong();
 
   FileReceiver(Folders folders, FileIntake intake, @Value("${edisaga.quiet-time}") Duration quietTime) {
     this.folders = folders;
@@ -47,48 +54,48 @@ class FileReceiver {
     this.quietTime = quietTime;
   }
 
-  private record Waiting(Path path, Instant changed) {}
+  private record Waiting(Path path, Instant changed) {
 
-  /** Takes in every file that is ready. Returns how many. */
-  int receiveWaiting() {
-    try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
-      List<CompletableFuture<Integer>> perRetailer = Arrays.stream(RetailerProfile.values())
-          .map(retailer -> CompletableFuture.supplyAsync(() -> receiveFrom(retailer), threads)).toList();
-      return perRetailer.stream().mapToInt(CompletableFuture::join).sum();
+    String name() {
+      return path.getFileName().toString();
     }
   }
 
-  private int receiveFrom(RetailerProfile retailer) {
+  /** One round for one retailer: takes in every file that is ready. Returns how many. */
+  int receiveFrom(RetailerProfile retailer) {
+    for (Waiting file : ready(folders.inbox(retailer), Comparator.comparing(Waiting::changed))) {
+      if (isOrderFile(file)) {
+        moveOutOfTheInbox(retailer, file);
+      }
+    }
     int received = 0;
-    for (Waiting file : ready(retailer)) {
+    // Their names begin with the moment of the move, so what a crash has left behind comes first.
+    for (Waiting file : ready(folders.working(retailer), Comparator.comparing(Waiting::name))) {
       try {
-        FileIntake.Receipt receipt = intake.takeIn(retailer, file.path());
-        moveAway(retailer, file.path(), receipt);
-        complained.remove(file);
+        archive(retailer, file.path(), intake.takeIn(retailer, file.path(), originalName(file)));
         received++;
-      } catch (DataAccessException | TransactionException e) {
-        log.error("{} stays in the inbox because the database does not work: {}", file.path(), e.toString());
+      } catch (DataAccessResourceFailureException | TransientDataAccessException | RecoverableDataAccessException
+               | TransactionException e) {
+        log.error("{} waits because the database does not work: {}", file.path(), e.toString());
         break;
-      } catch (IOException | RuntimeException e) {
-        if (complained.add(file)) {
-          log.error("{} cannot be taken in, it stays in the inbox and is tried again", file.path(), e);
-        }
+      } catch (Throwable e) {      // an Error too: whatever is wrong with this file, the next one may be fine
+        complainOnce(file, "cannot be taken in, it is tried again", e);
       }
     }
     return received;
   }
 
-  private List<Waiting> ready(RetailerProfile retailer) {
+  /** Files that nobody has changed for a while. */
+  private List<Waiting> ready(Path folder, Comparator<Waiting> order) {
     Instant now = Instant.now();
-    try (Stream<Path> files = Files.list(folders.inbox(retailer))) {
-      return files.filter(f -> f.getFileName().toString().endsWith(".edi")).filter(Files::isRegularFile)
-          .map(FileReceiver::withTime)
+    try (Stream<Path> files = Files.list(folder)) {
+      return files.filter(Files::isRegularFile).map(FileReceiver::withTime)
           // A time in the future comes from a wrong clock. Such a file is not being written either.
           .filter(f -> Duration.between(f.changed(), now).abs().compareTo(quietTime) >= 0)
-          .sorted(Comparator.comparing(Waiting::changed).thenComparing(Waiting::path))
+          .sorted(order.thenComparing(Waiting::path))
           .toList();
     } catch (IOException | RuntimeException e) {
-      log.error("The inbox of {} cannot be read: {}", retailer, e.toString());
+      log.error("The folder {} cannot be read: {}", folder, e.toString());
       return List.of();
     }
   }
@@ -101,14 +108,48 @@ class FileReceiver {
     }
   }
 
-  private void moveAway(RetailerProfile retailer, Path file, FileIntake.Receipt receipt) throws IOException {
-    Path archived = folders.archive(retailer).resolve(
-        "%06d-%s".formatted(receipt.number(), shortened(receipt.fileName())));
-    if (receipt.timesReceived() > 1 && Files.exists(archived)) {
+  private boolean isOrderFile(Waiting file) {
+    String name = file.name().toLowerCase(Locale.ROOT);
+    if (name.endsWith(".edi")) {
+      return true;
+    }
+    boolean unfinished = name.endsWith(".tmp") || name.startsWith(".");
+    if (!unfinished && complained.add(file)) {
+      log.warn("{} is left alone because its name does not end with .edi", file.path());
+    }
+    return false;
+  }
+
+  private void moveOutOfTheInbox(RetailerProfile retailer, Waiting file) {
+    // The number only grows, also within one microsecond. The rest makes sure that no file is ever replaced.
+    long number = lastMoved.accumulateAndGet(ChronoUnit.MICROS.between(Instant.EPOCH, Instant.now()),
+        (last, now) -> Math.max(last + 1, now));
+    String unique = "%016d_%s_".formatted(number, UUID.randomUUID().toString().substring(0, 8));
+    try {
+      Files.move(file.path(), folders.working(retailer).resolve(unique + shortened(file.name())),
+          StandardCopyOption.ATOMIC_MOVE);
+    } catch (IOException | RuntimeException e) {
+      complainOnce(file, "cannot be moved out of the inbox, it is tried again", e);
+    }
+  }
+
+  private static String originalName(Waiting moved) {
+    return moved.name().replaceFirst("^[^_]*_[^_]*_", "");
+  }
+
+  private void archive(RetailerProfile retailer, Path file, FileIntake.Receipt receipt) throws IOException {
+    Path archived = folders.archive(retailer).resolve("%06d-%s".formatted(receipt.number(), receipt.fileName()));
+    if (Files.exists(archived)) {
       archived = folders.again(retailer).resolve(
-          "%06d-%d-%s".formatted(receipt.number(), receipt.timesReceived(), shortened(file.getFileName().toString())));
+          "%06d-%d-%s".formatted(receipt.number(), receipt.timesReceived(), originalName(withTime(file))));
     }
     Files.move(file, archived, StandardCopyOption.ATOMIC_MOVE);
+  }
+
+  private void complainOnce(Waiting file, String what, Throwable e) {
+    if (complained.add(file)) {
+      log.error("{} {}", file.path(), what, e);
+    }
   }
 
   /** Keeps the end, because of the .edi. The number in front of it makes the name unique. */

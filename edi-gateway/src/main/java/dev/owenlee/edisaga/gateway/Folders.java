@@ -7,7 +7,7 @@ import java.nio.file.Path;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-/** Where the files are: a folder per retailer in the inbox, the outbox and the archive. */
+/** Where the files are: a folder per retailer in the inbox, the outbox and the others. */
 @Component
 class Folders {
 
@@ -17,6 +17,7 @@ class Folders {
     this.data = data;
     for (RetailerProfile retailer : RetailerProfile.values()) {
       Files.createDirectories(inbox(retailer));
+      Files.createDirectories(working(retailer));
       Files.createDirectories(outbox(retailer.name()));
       Files.createDirectories(again(retailer));
     }
@@ -24,6 +25,11 @@ class Folders {
 
   Path inbox(RetailerProfile retailer) {
     return data.resolve("inbox").resolve(retailer.name());
+  }
+
+  /** For files that have left the inbox and are not finished. */
+  Path working(RetailerProfile retailer) {
+    return data.resolve("working").resolve(retailer.name());
   }
 
   Path outbox(String retailer) {
