@@ -22,17 +22,18 @@ LABEL dev.owenlee.edisaga.stage=program
 WORKDIR /app
 
 # The services use half of their memory for the heap; the rest is for threads, classes and network buffers.
+# A service that runs out of memory stops at once and is started again, instead of living on half broken.
 FROM program AS edi-gateway
 COPY --from=build /src/edi-gateway/target/edi-gateway-*.jar app.jar
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
 
 FROM program AS order
 COPY --from=build /src/order/target/order-*.jar app.jar
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
 
 FROM program AS inventory
 COPY --from=build /src/inventory/target/inventory-*.jar app.jar
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
 
 FROM program AS tools
 COPY --from=build /src/demo-tools/target/lib lib
