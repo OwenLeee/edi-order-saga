@@ -21,6 +21,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @SpringBootTest
 @Import(Containers.class)
@@ -46,6 +49,7 @@ class OrderFlowTest {
   @Autowired OrderFlow flow;
   @Autowired JdbcClient jdbc;
   @Autowired KafkaTemplate<String, String> kafka;
+  @Autowired PlatformTransactionManager transactions;
 
   private final MessageCodec codec = new MessageCodec();
 
@@ -221,6 +225,30 @@ class OrderFlowTest {
     assertThat(orders()).containsExactly("RESERVING 1");
     assertThat(commands()).hasSize(1);
     assertThat(jdbc.sql("select count(*) from awaiting_answer").query(Integer.class).single()).isEqualTo(8);
+  }
+
+  @Test
+  void aRepeatAndTheReplyAtTheSameMomentAreBothAnswered() throws Exception {
+    flow.orderReceived(order("000001-0001", ORDER));
+
+    try (var threads = Executors.newSingleThreadExecutor()) {
+      Future<?> reply = new TransactionTemplate(transactions).execute(unfinished -> {
+        flow.orderReceived(order("000002-0001", ORDER));
+        Future<?> started = threads.submit(() -> flow.inventoryReplied(reply(1, RESERVED)));
+        // It has to wait for us. If it did not, it would end the order without seeing the second question.
+        await().atMost(Duration.ofSeconds(15)).until(() -> started.isDone() || someoneWaitsForALock());
+        return started;
+      });
+      reply.get();
+    }
+
+    assertThat(orders()).containsExactly("CONFIRMED 1");
+    assertThat(outcomes()).extracting(Envelope::ediMessageId)
+        .containsExactlyInAnyOrder("000001-0001", "000002-0001");
+  }
+
+  private boolean someoneWaitsForALock() {
+    return jdbc.sql("select exists (select 1 from pg_locks where not granted)").query(Boolean.class).single();
   }
 
   @Test
