@@ -70,4 +70,13 @@ class MessageCodecTest {
   void textThatIsNotAMessageIsRefused(String text) {
     assertThatThrownBy(() -> codec.read(text, StockLine.class)).isInstanceOf(IllegalArgumentException.class);
   }
+
+  @Test
+  void aNegativeQuantityIsNotAMessage() {
+    String json = codec.write(Envelope.of("BAYSIDE", "PO-1", 1, "000001-0001",
+        new SetReservation(List.of(new StockLine("HA-1001", 3))))).replace("\"quantity\":3", "\"quantity\":-3");
+
+    assertThatThrownBy(() -> codec.read(json, SetReservation.class)).isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("-3 pieces of HA-1001");
+  }
 }
