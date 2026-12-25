@@ -1,0 +1,17 @@
+# Design, plans and working notes stay on this Mac
+docs/superpowers/
+
+# Files the demo reads and writes
+data/
+
+# Made by Maven, IDEs and the Mac
+target/
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Never commit
+.env*
+*.log
+.remember/
