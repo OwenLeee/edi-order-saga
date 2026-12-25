@@ -1,0 +1,9 @@
+.git
+.idea
+.vscode
+.superpowers
+.remember
+**/target
+data
+docs
+break

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Starts, feeds, checks and breaks the whole system. Needs Docker and bash, nothing else.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+usage() {
+  cat <<'TEXT'
+./demo up                              build and start; returns when every service is healthy
+./demo down [--images]                 remove this project's containers, volumes and data/ (and its built images)
+./demo send --pos N [--bad N] [--seed N] [--per-file N] [--retailer NAME]
+                                       write order files into the inbox (default: seed 1, 50 per file, 3 retailers)
+./demo status                          the numbers
+./demo show RETAILER PO                what happened to one order
+./demo reconcile [--wait SECONDS]      prove that nothing was lost or done twice (waits up to 120 seconds)
+./demo expect [--wait SECONDS] name=number ...
+                                       compare with the numbers of status
+./demo translator stop|start           stop or start the translation of orders
+./demo logs [SERVICE]                  follow the logs
+./demo ui                              start Kafka UI
+./demo break NAME|all                  break something on purpose and check that nothing is lost
+TEXT
+}
+
+# Files in data/ should belong to whoever runs this, not to root.
+DEMO_USER="$(id -u):$(id -g)"
+export DEMO_USER
+
+if docker compose version >/dev/null 2>&1; then
+  compose() { docker compose "$@"; }
+elif command -v docker-compose >/dev/null 2>&1; then
+  compose() { docker-compose "$@"; }
+else
+  echo "Docker Compose is missing" >&2
+  exit 2
+fi
+
+tools() {
+  compose --progress quiet run --rm -T --no-deps tools "$@"
+}
+
+command="${1:-help}"
+[ $# -gt 0 ] && shift
+
+case "$command" in
+  up)
+    mkdir -p data
+    # One after the other: the first one builds everything, the others find it in the cache.
+    for program in edi-gateway order inventory tools; do
+      echo "Building $program"
+      compose --profile tools build --quiet "$program"
+    done
+    compose up --detach --wait
+    echo "Everything runs. Try: ./demo send --pos 500 --bad 3"
+    ;;
+  down)
+    if [ "${1:-}" = "--images" ]; then
+      compose --profile tools --profile ui down --volumes --remove-orphans --rmi local
+      leftovers="$(docker images --quiet --filter dangling=true --filter label=dev.owenlee.edisaga.stage=build)"
+      # shellcheck disable=SC2086 # one word per image
+      [ -z "$leftovers" ] || docker rmi $leftovers >/dev/null
+    else
+      compose --profile tools --profile ui down --volumes --remove-orphans
+    fi
+    rm -rf data
+    ;;
+  send | status | show | reconcile | expect)
+    tools "$command" "$@"
+    ;;
+  translator)
+    case "${1:-}" in
+      stop | start)
+        compose exec -T edi-gateway bash -c "exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'POST /admin/translator/$1 HTTP/1.0\r\nContent-Length: 0\r\n\r\n' >&3 && head -1 <&3 | grep -q ' 204'"
+        echo "translator: $1"
+        ;;
+      *)
+        echo "say ./demo translator stop or ./demo translator start" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  logs)
+    compose logs --follow --tail 100 "$@"
+    ;;
+  ui)
+    compose --profile ui up --detach --wait kafka-ui
+    echo "Kafka UI: http://localhost:57080"
+    ;;
+  break)
+    exec ./break/run.sh "$@"
+    ;;
+  help | --help | -h)
+    usage
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

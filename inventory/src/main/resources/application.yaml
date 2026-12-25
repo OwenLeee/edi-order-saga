@@ -5,7 +5,7 @@ spring:
     import: classpath:messaging.yaml
   datasource:
     url: jdbc:postgresql://localhost:57432/inventory
-    username: inventorys
+    username: inventory
   kafka:
     bootstrap-servers: localhost:57092
   flyway:
