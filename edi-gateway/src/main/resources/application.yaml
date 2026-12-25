@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: edi-gateway
+  config:
+    import: classpath:messaging.yaml
+  datasource:
+    url: jdbc:postgresql://localhost:57432/gateway
+    username: gateway
+  kafka:
+    bootstrap-servers: localhost:57092
+  flyway:
+    locations: classpath:db/messaging,classpath:db/migration
+
+edisaga:
+  data-dir: data            # holds inbox, outbox and archive
+  quiet-time: 1s            # a file that changed more recently may still be on its way

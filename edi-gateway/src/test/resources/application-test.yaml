@@ -1,0 +1,3 @@
+edisaga:
+  gateway:
+    scheduled: false        # the tests decide when files are read and written
