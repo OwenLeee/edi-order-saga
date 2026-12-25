@@ -127,11 +127,26 @@ class TranslationTest extends GatewayFixture {
     replies.writeWaiting();
 
     assertThat(reply("NORTHLINE", "ORDRSP-" + ids.get(0)))
-        .contains("BGM+231+" + ids.get(0) + "+29'", "RFF+ON:" + po("1") + "'", "+HBR" + ids.get(0).replace("-", "") + "'")
-        .doesNotContain("FTX");
+        .contains("BGM+231+" + ids.get(0) + "+29'", "RFF+ON:" + po("1") + "'")
+        .containsPattern("UNB.*\\+HBR\\d{1,11}'").doesNotContain("FTX");
     assertThat(reply("NORTHLINE", "ORDRSP-" + ids.get(1)))
         .contains("BGM+231+" + ids.get(1) + "+27'", "FTX+AAO+++NOT ENOUGH STOCK FOR HA-1020'");
     assertThat(namesIn("outbox", "NORTHLINE")).filteredOn(n -> n.startsWith("ORDRSP")).hasSize(2);
+  }
+
+  @Test
+  void ourReferenceFitsEvenForAVeryLargeFile() throws Exception {
+    long receipt = Long.parseLong(takeIn("1").getFirst().substring(0, 6));
+    String id = "%06d-123456".formatted(receipt);
+    jdbc.sql("update edi_message set edi_message_id = ?").param(id).update();
+    send(Topics.ORDER_OUTCOMES,
+        Envelope.of("NORTHLINE", po("1"), 0, id, new OrderOutcome(OutcomeStatus.ACCEPTED, null)));
+
+    await().atMost(SOON).until(() -> count("reply_file where kind = 'ORDRSP'") == 1);
+    replies.writeWaiting();
+
+    String reference = reply("NORTHLINE", "ORDRSP").replaceFirst("(?s).*UNZ\\+1\\+([^']*)'.*", "$1");
+    assertThat(reference).as("the standard allows 14 signs").hasSizeLessThanOrEqualTo(14);
   }
 
   @Test

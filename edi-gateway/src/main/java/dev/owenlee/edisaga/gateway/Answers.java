@@ -23,6 +23,11 @@ class Answers {
     this.jdbc = jdbc;
   }
 
+  /** Only a number: the standard allows 14 signs, and the id of a message can be longer. */
+  private String ourReference() {
+    return "HBR" + jdbc.sql("select nextval('ordrsp_reference')").query(Long.class).single();
+  }
+
   @Transactional
   void answer(Envelope<OrderOutcome> outcome) {
     if (!processed.firstTime(CONSUMER, outcome.messageId())) {
@@ -32,7 +37,7 @@ class Answers {
     long receipt = jdbc.sql("select receipt_no from edi_message where edi_message_id = ?").param(id)
         .query(Long.class).optional()
         .orElseThrow(() -> new IllegalArgumentException("we never took in a message " + id));
-    String content = OrdrspWriter.write(outcome.retailer(), "HBR" + id.replace("-", ""), Instant.now(), id,
+    String content = OrdrspWriter.write(outcome.retailer(), ourReference(), Instant.now(), id,
         outcome.poNumber(), outcome.body().status(), outcome.body().reason());
     // The name holds the number of the message, not of the order: a later refusal must not replace an acceptance.
     jdbc.sql("""
