@@ -17,7 +17,6 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer.OrderAnnotation;
 import org.junit.jupiter.api.Order;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,7 +26,6 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.testcontainers.kafka.KafkaContainer;
 
 /** The same reservations, now asked for and answered through Kafka. */
-@Tag("later")
 @TestMethodOrder(OrderAnnotation.class)
 class ReservationListenerTest extends InventoryFixture {
 
@@ -109,6 +107,26 @@ class ReservationListenerTest extends InventoryFixture {
 
   @Test
   @Order(4)
+  void aNegativeQuantityGoesToDeadLetters() {
+    // Pieces of another order, because without them the database itself would refuse more stock than there was.
+    send(codec.write(commandFor(po + "-other", 1, pieces(100, "HA-1001"))));
+    String negative = codec.write(command(1, pieces(3, "HA-1001"))).replace("\"quantity\":3", "\"quantity\":-3");
+    send(negative);
+    send(codec.write(command(2, pieces(10, "HA-1002"))));    // when this one is answered, the others were read
+
+    await("the answer to version 2").atMost(SOON)
+        .until(() -> answersOnTheTopic().stream().anyMatch(a -> a.version() == 2));
+
+    assertThat(negative).contains("-3");
+    assertThat(topics.withKey(Topics.deadLetters(Topics.INVENTORY_COMMANDS, GROUP), RETAILER + ":" + po))
+        .as("fewer than no pieces is not a command").extracting(ConsumerRecord::value).containsExactly(negative);
+    assertThat(available("HA-1001")).as("only the other order's pieces are gone").isEqualTo(PLENTY - 100);
+    assertThat(answersOnTheTopic()).as("it was not answered RESERVED").extracting(Envelope::version)
+        .containsExactly(2);
+  }
+
+  @Test
+  @Order(5)
   void commandsSentBeforeTheServiceStartedAreHandled() {
     listeners.stop();
     forgetWhatTheGroupHasRead();

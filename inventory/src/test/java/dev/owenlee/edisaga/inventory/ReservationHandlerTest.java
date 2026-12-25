@@ -20,7 +20,6 @@ import java.util.concurrent.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer.OrderAnnotation;
 import org.junit.jupiter.api.Order;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,7 +32,6 @@ import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
  * <p>A command does not say "take 10 more", it says "the reservation of this order is now 10". So it can safely
  * arrive twice.
  */
-@Tag("later")
 @TestMethodOrder(OrderAnnotation.class)
 class ReservationHandlerTest extends InventoryFixture {
 
@@ -255,6 +253,62 @@ class ReservationHandlerTest extends InventoryFixture {
     assertThat(available("HA-1005")).as("all 100 orders got their piece").isEqualTo(PLENTY - 100);
   }
 
+  @Test
+  @Order(14)
+  void aSkuThatIsNoLongerNamedIsPutBack() {
+    handler.handle(command(1, pieces(10, "HA-1001"), pieces(5, "HA-1002")));
+    handler.handle(command(2, pieces(10, "HA-1001")));
+
+    assertThat(available("HA-1002")).as("a command holds the whole reservation: a SKU it does not name is no longer"
+        + " reserved").isEqualTo(PLENTY);
+    assertThat(available("HA-1001")).as("the SKU that is still named stays reserved").isEqualTo(PLENTY - 10);
+    assertThat(reserved()).as("the line of the SKU that is gone is gone too").containsExactly(pieces(10, "HA-1001"));
+    assertThat(replies().getLast().body()).as("something is still reserved")
+        .isEqualTo(new ReservationResult(RESERVED, null));
+  }
+
+  @Test
+  @Order(15)
+  void twoVersionsAtTheSameMomentLeaveTheBiggerOne() throws Exception {
+    try (ExecutorService threads = Executors.newFixedThreadPool(2)) {
+      for (int round = 1; round <= 25; round++) {
+        freshStock();
+
+        // Nothing is known about the order yet.
+        atTheSameTime(threads, command(1, pieces(10, "HA-1001"), pieces(5, "HA-1002")),
+            command(2, pieces(4, "HA-1001")));
+        assertThat(reserved()).as("round %d: version 2 stays, whoever came first", round)
+            .containsExactly(pieces(4, "HA-1001"));
+        assertThat(available("HA-1001")).as("round %d: the stock fits version 2", round).isEqualTo(PLENTY - 4);
+        assertThat(available("HA-1002")).as("round %d: the stock fits version 2", round).isEqualTo(PLENTY);
+
+        // Now there is a record of it. That is another case: the first time the insert alone makes one of them wait.
+        atTheSameTime(threads, command(3, pieces(7, "HA-1001"), pieces(3, "HA-1002")),
+            command(4, pieces(2, "HA-1001")));
+        assertThat(reserved()).as("round %d: version 4 stays, whoever came first", round)
+            .containsExactly(pieces(2, "HA-1001"));
+        assertThat(available("HA-1001")).as("round %d: the stock fits version 4", round).isEqualTo(PLENTY - 2);
+        assertThat(available("HA-1002")).as("round %d: the stock fits version 4", round).isEqualTo(PLENTY);
+      }
+    }
+  }
+
+  @Test
+  @Order(16)
+  void linesOfOneSkuThatAreTooManyTogetherChangeNothing() {
+    // Pieces of another order, because without them the database itself would refuse more stock than there was.
+    handler.handle(commandFor(po + "-other", 1, pieces(100, "HA-1001")));
+
+    assertThatThrownBy(() -> handler.handle(
+        command(1, pieces(Integer.MAX_VALUE, "HA-1001"), pieces(Integer.MAX_VALUE, "HA-1001"))))
+        .as("the sum does not fit in an int; it must not turn into a small or negative number")
+        .isInstanceOf(ArithmeticException.class);
+
+    assertThat(available("HA-1001")).as("only the other order's pieces are gone").isEqualTo(PLENTY - 100);
+    assertThat(reserved()).as("nothing is reserved").isEmpty();
+    assertThat(replies()).as("it was not answered RESERVED").isEmpty();
+  }
+
   private void atTheSameTime(ExecutorService threads, Envelope<SetReservation> one, Envelope<SetReservation> two)
       throws Exception {
     CyclicBarrier start = new CyclicBarrier(2);
@@ -270,7 +324,7 @@ class ReservationHandlerTest extends InventoryFixture {
       try {
         done.get();
       } catch (ExecutionException e) {
-        throw new AssertionError("two orders at the same moment must both get an answer, but one failed with: "
+        throw new AssertionError("two commands at the same moment must both be handled, but one failed with: "
             + e.getCause(), e.getCause());
       }
     }
