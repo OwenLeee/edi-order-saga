@@ -4,7 +4,9 @@ Retailers send purchase orders as EDI files. Every order gets an answer file tha
 orders in a file are refused, and one command proves that nothing was lost and nothing was done twice. A file that
 cannot be read at all is refused as a whole, with an answer that says so.
 
-Three small Java services do the work. They share no database and talk only through Kafka. All companies and orders in
+Four small Java services do the work. They share no database and talk only through Kafka. Every order needs stock and
+a transport from an outside carrier that is slow, fails or says no; when that happens, the steps that were already done
+are undone. The carrier is a program of this repository too, and can be told to misbehave. All companies and orders in
 this repository are made up.
 
 ## Try it
@@ -35,18 +37,22 @@ Of the files over 5 MB only one is read at a time; smaller ones go on next to it
    +-------------+  orders.inbound   +---------+  inventory.commands   +-----------+
    | edi-gateway | ----------------> |  order  | --------------------> | inventory |
    |             | <---------------- |         | <-------------------- |           |
-   +-------------+  orders.outcomes  +---------+  inventory.replies    +-----------+
-          |                               |                                  |
-          v                            orders,                             stock,
- data/outbox/NORTHLINE/               timeline                          reservations
-   CONTRL-000007.edi        which messages of the file were taken in
-   ORDRSP-000007-0041.edi   the answer to one order: accepted, or not and why
+   +-------------+  orders.outcomes  |         |  inventory.replies    +-----------+
+          |                          |         |
+          v                          |         |  shipment.commands    +-----------+  HTTP   +---------+
+ data/outbox/NORTHLINE/              |         | --------------------> | shipment  | ------> | carrier |
+   CONTRL-000007.edi                 |         | <-------------------- |           |         +---------+
+   ORDRSP-000007-0041.edi            +---------+  shipment.replies     +-----------+
 ```
+
+`CONTRL` says which messages of a file were taken in. `ORDRSP` is the answer to one order: accepted, or not and why.
 
 - **edi-gateway** reads EDIFACT files, checks each message, and turns three retailers' habits into one format. The
   original message goes through Kafka first (`edi.messages.raw`), so it can be translated again later.
-- **order** opens one order per retailer and PO number and decides how it ends.
+- **order** opens one order per retailer and PO number, asks for the stock, then for the transport, and decides how it
+  ends. When there is no transport before the cancel date, it cancels the booking and gives the stock back.
 - **inventory** sets stock aside, for the whole order or not at all.
+- **shipment** books transports with the carrier and cancels them. "No answer" is not a no for it.
 
 ## Why nothing gets lost
 
@@ -59,13 +65,16 @@ Of the files over 5 MB only one is read at a time; smaller ones go on next to it
 - Kafka is told "done" only after that transaction. If a service dies halfway, the message comes again, and the
   remembered id makes the repeat harmless.
 - Commands say "set the reservation to 10", not "take 10 more", and carry a version.
+- The carrier is asked again with the same key until the cancel date, so it books once however often we ask. After a
+  cancellation its list is compared with ours every minute, in case it finished a booking later.
 - When our own database is down, messages wait. When a message itself is the problem, it goes to a dead-letter topic
   after three tries, and the next one is handled.
+  `./demo dead-letters` lists them, and `./demo dead-letters resend` sends them back once the reason is gone.
 - An accepted order without an answer file after 10 minutes is logged as an error, wherever it is stuck.
 
 `./demo reconcile` checks the result from the outside. It counts messages in the archived files, orders and stock in the
-three databases, and answers in the outbox folders, checks that every archived file is the one that was read, and exits
-with 1 when any two do not agree.
+databases, the bookings at the carrier, and answers in the outbox folders, checks that every archived file is the one
+that was read, and exits with 1 when any two do not agree.
 
 ## Break it
 
@@ -77,13 +86,28 @@ with 1 when any two do not agree.
 | `same-file-twice` | a retailer sends the same file again under another name |
 | `same-po-two-files` | an order arrives twice while the first is in progress, and once more with another quantity |
 | `translator-stopped` | files are taken in, but nothing translates them |
+| `kill-inventory`, `kill-order` | a service dies while orders are on their way |
+| `kill-shipment` | it dies after the carrier has booked, and before it could write that down |
+| `kafka-restart` | Kafka is away for 20 seconds |
+| `restart-across-cancel-date` | the order service is down when the cancel date passes; what was booked in time counts |
+| `slow-consumer` | Kafka takes a slow consumer for dead, and a second one gets the same messages |
+| `poison-message` | one message fails each time, goes to the dead letters, and is sent back after the repair |
+| `carrier-rejects` | the carrier says no to every fifth order |
+| `carrier-booked-but-timeout` | it books, but its answer comes too late |
+| `carrier-ignores-some` | it never answers for some orders |
+| `carrier-cancel-fails` | the cancellation fails as well |
+| `carrier-books-late` | it finishes a booking after the cancellation |
+| `carrier-down` | it is down for a minute, in three different ways |
+
+`./demo carrier` lists what else the carrier can do wrong, and `./demo carrier refuseEvery=5` makes it do that.
 
 ## What works, and what comes later
 
-This is stage 1 of 4.
+This is stage 2 of 4.
 
-1. **One file works** (this stage): orders in, answers out, stock reserved.
-2. **Undoing finished steps:** a carrier that is slow, fails or says no, and a Saga that puts the stock back.
+1. **One file works:** orders in, answers out, stock reserved.
+2. **Undoing finished steps** (this stage): a carrier that is slow, fails or says no, and a Saga that puts the
+   stock back.
 3. **Many orders at once:** how fast it is, and what limits it.
 4. **Change orders and replay:** correcting orders after a mistake in the translation.
 
