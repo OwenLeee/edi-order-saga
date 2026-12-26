@@ -2,15 +2,22 @@ package dev.owenlee.edisaga.shipment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import dev.owenlee.edisaga.carrier.Booking;
 import dev.owenlee.edisaga.contracts.ShipmentStatus;
+import dev.owenlee.edisaga.shipment.Carrier.Listed;
+import dev.owenlee.edisaga.shipment.Carrier.Page;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
@@ -103,5 +110,108 @@ class CarrierCheckTest extends ShipmentFixture {
     assertThat(check.run()).isEmpty();
 
     assertThat(sim.bookings()).extracting(Booking::key).isEqualTo(List.of(first.toString()));
+  }
+
+  private static final Page UNREADABLE = Page.none("answered something we cannot read");
+
+  @Autowired Shipments shipments;
+
+  /** The lines that say that no comparison has got through for too long. */
+  private static List<String> alarms(CapturedOutput output) {
+    return output.getOut().lines().filter(l -> l.contains("ERROR") && l.contains("No comparison")).toList();
+  }
+
+  @Test
+  void itIsAnErrorWhenNoComparisonGetsThroughForTooLong(CapturedOutput output) {
+    assertThat(check.run()).hasValue(0);
+    carrier.list = after -> UNREADABLE;
+    assertThat(check.run()).isEmpty();
+    assertThat(alarms(output)).as("the last one is not long ago").isEmpty();
+
+    jdbc.sql("update carrier_check set finished_at = '2026-01-02T03:04:05Z'").update();
+    check.run();
+    check.run();
+    assertThat(alarms(output)).as("at each try").hasSize(2).allSatisfy(line -> assertThat(line)
+        .contains("since 2026-01-02T03:04:05Z", "the list: answered something we cannot read"));
+
+    carrier.list = null;
+    assertThat(check.run()).hasValue(0);
+    carrier.list = after -> UNREADABLE;
+    check.run();
+    assertThat(alarms(output)).as("quiet after one that got through").hasSize(2);
+  }
+
+  @Test
+  void beforeTheFirstComparisonTheStartOfTheServiceCounts(CapturedOutput output) throws Exception {
+    carrier.list = after -> Page.none("no answer within 10 s");
+    new CarrierCheck(carrier, shipments, Duration.ofMinutes(10)).run();
+    assertThat(alarms(output)).isEmpty();
+
+    var impatient = new CarrierCheck(carrier, shipments, Duration.ofSeconds(3));
+    impatient.run();
+    assertThat(alarms(output)).isEmpty();
+    Thread.sleep(3_000);
+    impatient.run();
+
+    assertThat(alarms(output)).singleElement().asString().contains("the list: no answer within 10 s");
+  }
+
+  @Test
+  void aCancellationThatDoesNotGetThroughIsNamed(CapturedOutput output) throws Exception {
+    booking("1", "CANCELLED");
+    carrier.around = call -> unavailable("answered 503");
+    var impatient = new CarrierCheck(carrier, shipments, Duration.ofSeconds(1));
+    Thread.sleep(1_000);
+
+    assertThat(impatient.run()).isEmpty();
+
+    assertThat(alarms(output)).singleElement().asString()
+        .contains("the cancellation of CR-00000001: answered 503");
+  }
+
+  @Test
+  void aListThatNeverEndsIsGivenUp(CapturedOutput output) {
+    var pages = new AtomicInteger();
+    carrier.list = after -> new Page(List.of(new Listed("not ours", "AA-%09d".formatted(pages.incrementAndGet()))),
+        null);
+    var impatient = new CarrierCheck(carrier, shipments, Duration.ofSeconds(1));
+
+    assertTimeoutPreemptively(LONG, () -> assertThat(impatient.run()).isEmpty());
+
+    assertThat(alarms(output)).singleElement().asString().contains("took too long and did not end");
+    assertThat(recorded()).isZero();
+  }
+
+  @Test
+  void cancellationsThatTakeTooLongAreGivenUp() {
+    for (int i = 1; i <= 50; i++) {
+      booking("" + i, "CANCELLED");
+    }
+    carrier.calls.clear();
+    carrier.around = call -> {
+      LockSupport.parkNanos(Duration.ofMillis(100).toNanos());
+      return call.get();
+    };
+
+    assertThat(new CarrierCheck(carrier, shipments, Duration.ofSeconds(1)).run()).isEmpty();
+
+    assertThat(carrier.calls).hasSizeBetween(1, 15);
+  }
+
+  @Test
+  void aListThatGoesBackIsGivenUp(CapturedOutput output) throws Exception {
+    var pages = new AtomicInteger();
+    carrier.list = after -> {
+      assertThat(pages.incrementAndGet()).as("pages").isLessThan(5);
+      return new Page(List.of(new Listed("not ours", after.isEmpty() ? "CR-9" : "CR-5")), null);
+    };
+    var impatient = new CarrierCheck(carrier, shipments, Duration.ofSeconds(1));
+    Thread.sleep(1_000);
+
+    assertThat(impatient.run()).isEmpty();
+
+    assertThat(pages).hasValue(2);
+    assertThat(alarms(output)).singleElement().asString().contains("the list goes back from CR-9 to CR-5");
+    assertThat(recorded()).isZero();
   }
 }

@@ -2,12 +2,15 @@ package dev.owenlee.edisaga.shipment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 import dev.owenlee.edisaga.contracts.ShipmentResult;
 import dev.owenlee.edisaga.contracts.ShipmentStatus;
 import dev.owenlee.edisaga.contracts.StockLine;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
@@ -16,21 +19,27 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 /** A carrier that says odd things, or nothing. No database, no Kafka. */
 @Timeout(120)
+@ExtendWith(OutputCaptureExtension.class)
 class CarrierTest {
 
   private static final Duration GIVEN_UP = Duration.ofSeconds(10);
 
   private ServerSocket server;
+  private HttpServer http;
 
   private interface Talk {
     void to(OutputStream client) throws Exception;
@@ -73,6 +82,9 @@ class CarrierTest {
   void close() throws IOException {
     if (server != null) {
       server.close();
+    }
+    if (http != null) {
+      http.stop(0);
     }
   }
 
@@ -182,10 +194,72 @@ class CarrierTest {
   @Test
   void aListThatIsNotOneIsNoAnswer() throws Exception {
     for (String body : List.of("", "{}", "[{\"key\":\"k\"}]", "[1]", "[" + "1,".repeat(1_000_000) + "1]")) {
-      assertThat(carrierThatSays(200, body).bookingsAfter("")).isEmpty();
+      assertThat(carrierThatSays(200, body).bookingsAfter("").failure()).isEqualTo("answered something we cannot read");
       close();
     }
-    assertThat(carrierThatSays(200, "[]").bookingsAfter("CR-1")).hasValue(List.of());
+    assertThat(carrierThatSays(200, "[]").bookingsAfter("CR-1")).isEqualTo(new Carrier.Page(List.of(), null));
+  }
+
+  @Test
+  void silenceIsCountedForBookingsAndForCancellationsApart(CapturedOutput output) throws Exception {
+    var silentOnBookings = new AtomicBoolean(true);
+    Carrier carrier = httpCarrier(exchange -> switch (exchange.getRequestMethod()) {
+      case "POST" -> silentOnBookings.get() ? 503 : 422;
+      case "DELETE" -> 204;
+      default -> 200;
+    });
+    for (int i = 0; i < 10; i++) {
+      book(carrier);
+      carrier.cancel(UUID.randomUUID());
+      assertThat(carrier.bookingsAfter("").failure()).isNull();
+    }
+    assertThat(aboutAnswers(output)).as("the list and the cancellations work, and that says nothing about bookings")
+        .singleElement().asString().contains("no answer to the last 3 bookings: answered 503");
+
+    silentOnBookings.set(false);
+    book(carrier);
+    book(carrier);
+
+    assertThat(aboutAnswers(output)).hasSize(2).last().asString().contains("answers bookings again");
+  }
+
+  @Test
+  void aListWithoutAnAnswerIsNotALineForEachTry(CapturedOutput output) throws Exception {
+    Carrier carrier = carrierThatSays(500, "");
+    for (int i = 0; i < 4; i++) {
+      assertThat(carrier.bookingsAfter("").failure()).isEqualTo("answered 500");
+    }
+    assertThat(aboutAnswers(output)).as("the comparison says so when it matters").isEmpty();
+
+    for (int i = 0; i < 4; i++) {
+      carrier.cancel(UUID.randomUUID());
+    }
+    assertThat(aboutAnswers(output)).singleElement().asString().contains("last 3 cancellations: answered 500");
+  }
+
+  private static List<String> aboutAnswers(CapturedOutput output) {
+    return output.getOut().lines().filter(l -> l.contains("The carrier gave no") || l.contains("The carrier answers"))
+        .toList();
+  }
+
+  private interface Status {
+    int to(HttpExchange exchange);
+  }
+
+  /** Answers with this status, and with an empty list where a body is allowed. */
+  private Carrier httpCarrier(Status status) throws IOException {
+    http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    http.createContext("/", exchange -> {
+      try (exchange) {
+        int code = status.to(exchange);
+        exchange.sendResponseHeaders(code, code == 204 ? -1 : 2);
+        if (code != 204) {
+          exchange.getResponseBody().write("[]".getBytes());
+        }
+      }
+    });
+    http.start();
+    return WatchedCarrier.client(URI.create("http://localhost:" + http.getAddress().getPort()));
   }
 
   @Test

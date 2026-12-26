@@ -5,7 +5,6 @@ import dev.owenlee.edisaga.contracts.StockLine;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Function;
@@ -23,6 +22,8 @@ class WatchedCarrier extends Carrier {
   final List<String> calls = new CopyOnWriteArrayList<>();
   /** What a test does around a call. */
   volatile Function<Supplier<ShipmentResult>, ShipmentResult> around = Supplier::get;
+  /** What a test does instead of asking for the list; null: the real one. */
+  volatile Function<String, Page> list;
   private volatile Carrier real = client(NOBODY);
 
   WatchedCarrier() {
@@ -42,6 +43,7 @@ class WatchedCarrier extends Carrier {
   void reset(int port) {
     calls.clear();
     around = Supplier::get;
+    list = null;
     callsGoTo(port);
   }
 
@@ -58,8 +60,8 @@ class WatchedCarrier extends Carrier {
   }
 
   @Override
-  Optional<List<Listed>> bookingsAfter(String reference) {
-    return real.bookingsAfter(reference);
+  Page bookingsAfter(String reference) {
+    return list != null ? list.apply(reference) : real.bookingsAfter(reference);
   }
 
   @TestConfiguration(proxyBeanMethods = false)

@@ -8,6 +8,7 @@ import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -72,6 +73,12 @@ class Shipments {
   void compared(Instant startedAt, int cancelledAgain) {
     jdbc.sql("insert into carrier_check (started_at, finished_at, cancelled_again) values (?, now(), ?)")
         .params(utc(startedAt), cancelledAgain).update();
+  }
+
+  /** When the last comparison that got through was finished; empty when there is none yet. */
+  Optional<Instant> lastCompared() {
+    return jdbc.sql("select finished_at from carrier_check order by id desc limit 1").query(OffsetDateTime.class)
+        .optional().map(OffsetDateTime::toInstant);
   }
 
   private static OffsetDateTime utc(Instant moment) {

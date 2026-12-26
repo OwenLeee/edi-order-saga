@@ -59,7 +59,9 @@ class Carrier {
   private final URI carrier;
   private final Duration answerWithin;
   private final Duration pageWithin;
-  private final AtomicInteger callsWithoutAnswer = new AtomicInteger();
+  // Apart from each other: a carrier can be silent on one of them only. CarrierCheck speaks about the list.
+  private final Answers toBookings = new Answers("bookings");
+  private final Answers toCancellations = new Answers("cancellations");
 
   Carrier(JsonMapper json, @Value("${edisaga.carrier.url}") URI carrier,
           @Value("${edisaga.carrier.connect-within}") Duration connectWithin,
@@ -74,6 +76,14 @@ class Carrier {
 
   /** An active booking on the carrier's list. */
   record Listed(String key, String reference) {}
+
+  /** @param failure why there is no page; null when there is one */
+  record Page(List<Listed> bookings, String failure) {
+
+    static Page none(String why) {
+      return new Page(List.of(), why);
+    }
+  }
 
   /** @param failure null when an answer has arrived */
   private record Answer(int status, byte[] body, String failure) {
@@ -94,7 +104,7 @@ class Carrier {
     Answer answer = ask(to("/bookings").header("Idempotency-Key", key.toString())
         .header("Content-Type", "application/json").POST(BodyPublishers.ofByteArray(body)), answerWithin,
         LARGEST_ANSWER);
-    return heard(switch (answer.status()) {
+    return toBookings.heard(switch (answer.status()) {
       case 200, 201 -> booked(answer).orElseGet(() -> unavailable(UNREADABLE));
       case 422 -> new ShipmentResult(ShipmentStatus.REFUSED, null, null, reasonIn(answer));
       default -> unavailable(answer.why());
@@ -104,7 +114,7 @@ class Carrier {
   /** CANCELLED also when there is no such booking: what is not there is cancelled. */
   ShipmentResult cancel(UUID key) {
     Answer answer = ask(to("/bookings/" + key).DELETE(), answerWithin, LARGEST_ANSWER);
-    return heard(switch (answer.status()) {
+    return toCancellations.heard(switch (answer.status()) {
       case 204, 404 -> new ShipmentResult(ShipmentStatus.CANCELLED, null, null, null);
       default -> unavailable(answer.why());
     });
@@ -112,18 +122,15 @@ class Carrier {
 
   /**
    * The next active bookings after this reference, in the order of their references; from the start with "". An empty
-   * list is the end, an empty Optional means that there was no answer.
+   * page is the end.
    */
-  Optional<List<Listed>> bookingsAfter(String reference) {
+  Page bookingsAfter(String reference) {
     Answer answer = ask(to("/bookings" + (reference.isEmpty() ? ""
         : "?after=" + URLEncoder.encode(reference, StandardCharsets.UTF_8))), pageWithin, LARGEST_PAGE);
-    Optional<List<Listed>> page = answer.status() == 200 ? page(answer) : Optional.empty();
-    if (page.isPresent()) {
-      answered();
-    } else {
-      gaveNoAnswer(answer.status() == 200 ? UNREADABLE : answer.why());
+    if (answer.status() != 200) {
+      return Page.none(answer.why());
     }
-    return page;
+    return page(answer).map(bookings -> new Page(bookings, null)).orElseGet(() -> Page.none(UNREADABLE));
   }
 
   private HttpRequest.Builder to(String path) {
@@ -216,25 +223,25 @@ class Carrier {
     return new ShipmentResult(ShipmentStatus.UNAVAILABLE, null, null, why);
   }
 
-  private ShipmentResult heard(ShipmentResult result) {
-    if (result.status() == ShipmentStatus.UNAVAILABLE) {
-      gaveNoAnswer(result.reason());
-    } else {
-      answered();
-    }
-    return result;
-  }
-
   /** One line when the carrier stops answering and one when it is back, not one for each call. */
-  private void gaveNoAnswer(String why) {
-    if (callsWithoutAnswer.incrementAndGet() == CALLS_UNTIL_WE_SAY_SO) {
-      log.warn("The carrier gave no answer to the last {} calls: {}", CALLS_UNTIL_WE_SAY_SO, why);
-    }
-  }
+  private static final class Answers {
 
-  private void answered() {
-    if (callsWithoutAnswer.getAndSet(0) >= CALLS_UNTIL_WE_SAY_SO) {
-      log.info("The carrier answers again");
+    private final String what;
+    private final AtomicInteger missing = new AtomicInteger();
+
+    Answers(String what) {
+      this.what = what;
+    }
+
+    ShipmentResult heard(ShipmentResult result) {
+      if (result.status() != ShipmentStatus.UNAVAILABLE) {
+        if (missing.getAndSet(0) >= CALLS_UNTIL_WE_SAY_SO) {
+          log.info("The carrier answers {} again", what);
+        }
+      } else if (missing.incrementAndGet() == CALLS_UNTIL_WE_SAY_SO) {
+        log.warn("The carrier gave no answer to the last {} {}: {}", CALLS_UNTIL_WE_SAY_SO, what, result.reason());
+      }
+      return result;
     }
   }
 }

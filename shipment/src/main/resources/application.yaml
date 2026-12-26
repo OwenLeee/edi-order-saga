@@ -23,3 +23,4 @@ edisaga:
     answer-within: 2s
     page-within: 10s          # for one page of the list of all bookings
     check-every: 1m           # how often our records are compared with that list
+    check-overdue-after: 10m  # so long without a comparison that got through is an error; one of them ends then too
