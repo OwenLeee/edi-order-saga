@@ -12,6 +12,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -30,11 +31,19 @@ final class Databases implements AutoCloseable {
   private final Connection inventory;
   private final Connection shipment;
 
-  Databases(String host) throws SQLException {
-    gateway = DriverManager.getConnection("jdbc:postgresql://" + host + "/gateway", "demo_reader", "");
-    orders = DriverManager.getConnection("jdbc:postgresql://" + host + "/orders", "demo_reader", "");
-    inventory = DriverManager.getConnection("jdbc:postgresql://" + host + "/inventory", "demo_reader", "");
-    shipment = DriverManager.getConnection("jdbc:postgresql://" + host + "/shipment", "demo_reader", "");
+  Databases(String host) {
+    gateway = connect(host, "gateway");
+    orders = connect(host, "orders");
+    inventory = connect(host, "inventory");
+    shipment = connect(host, "shipment");
+  }
+
+  private static Connection connect(String host, String database) {
+    try {
+      return DriverManager.getConnection("jdbc:postgresql://" + host + "/" + database, "demo_reader", "");
+    } catch (SQLException e) {
+      throw new UnreachableException("The database " + database + " in PostgreSQL", e);
+    }
   }
 
   private interface RowReader<T> {
@@ -54,6 +63,11 @@ final class Databases implements AutoCloseable {
         }
       }
       return rows;
+    } catch (SQLException e) {
+      if (e.getSQLState() != null && (e.getSQLState().startsWith("08") || e.getSQLState().startsWith("57P"))) {
+        throw new UnreachableException("PostgreSQL", e);      // it stopped after we had connected
+      }
+      throw e;
     }
   }
 
@@ -121,12 +135,17 @@ final class Databases implements AutoCloseable {
     return count(shipment, "shipment where status = 'BOOKED'");
   }
 
-  /** True when the shipment service has compared its records with the carrier's list since the last order ended. */
-  boolean comparedWithTheCarrier() throws SQLException {
-    OffsetDateTime lastEnd = query(orders,
-        "select coalesce(max(updated_at), '-infinity') from purchase_order",
-        row -> row.getObject(1, OffsetDateTime.class)).getFirst();
-    return count(shipment, "carrier_check where started_at > ?", lastEnd) > 0;
+  /** True when a comparison of our records with the carrier's list has got through that started after this moment. */
+  boolean comparedWithTheCarrierAfter(Instant moment) throws SQLException {
+    return count(shipment, "carrier_check where started_at > ?", moment.atOffset(ZoneOffset.UTC)) > 0;
+  }
+
+  /** Pieces per SKU that inventory has set aside for each order. */
+  Map<String, Map<String, Long>> heldPieces() throws SQLException {
+    Map<String, Map<String, Long>> held = new HashMap<>();
+    query(inventory, "select retailer || ' ' || po_number, sku, quantity from reservation_line",
+        row -> held.computeIfAbsent(row.getString(1), po -> new HashMap<>()).put(row.getString(2), row.getLong(3)));
+    return held;
   }
 
   List<Stock> stock() throws SQLException {

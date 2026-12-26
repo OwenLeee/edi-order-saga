@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 class ReconcileTest {
 
   /** The same facts as {@link Facts}, but changeable. */
-  private static class Draft {
+  static class Draft {
     int waiting = 0;
     // File 1: orders A and B and a broken one. File 2: A again, and B with other content. File 3 is unreadable.
     Map<Long, Integer> messagesInArchive = new TreeMap<>(Map.of(1L, 3, 2L, 2, 3L, 0));
@@ -41,6 +41,7 @@ class ReconcileTest {
         new Order("NORTHLINE", "A", "CONFIRMED", "content A"), new Order("NORTHLINE", "B", "REJECTED", "content B")));
     Map<String, Long> confirmedPieces = new HashMap<>(Map.of("HA-1001", 24L));
     Map<String, Map<String, Long>> confirmedOrders = new HashMap<>(Map.of("NORTHLINE A", Map.of("HA-1001", 24L)));
+    Map<String, Map<String, Long>> heldPieces = new HashMap<>(Map.of("NORTHLINE A", Map.of("HA-1001", 24L)));
     List<Booking> bookings = new ArrayList<>(List.of(booking("CR-1", "A", 24)));
     List<Stock> stock = new ArrayList<>(List.of(new Stock("HA-1001", 100, 76), new Stock("HA-1002", 100, 100)));
     List<Long> contrls = new ArrayList<>(List.of(1L, 2L, 3L));
@@ -54,12 +55,11 @@ class ReconcileTest {
       messagesInArchive.forEach((receipt, count) -> archive.add(
           new ArchivedFile(receipt, false, otherHash.getOrDefault(receipt, "hash " + receipt), count)));
       return new Facts(waiting, archive, files, messages, orders, confirmedPieces,
-          confirmedOrders, bookings, stock, contrls,
-          answers, deadLetters);
+          confirmedOrders, heldPieces, bookings, stock, contrls, answers, deadLetters);
     }
   }
 
-  private static Booking booking(String reference, String poNumber, int pieces) {
+  static Booking booking(String reference, String poNumber, int pieces) {
     return new Booking("key of " + reference, reference, "NORTHLINE", poNumber, Map.of("HA-1001", pieces),
         Instant.EPOCH);
   }
@@ -123,6 +123,27 @@ class ReconcileTest {
   void stockThatDoesNotAddUp() {
     assertThat(failure(4, d -> d.stock.set(0, new Stock("HA-1001", 100, 52)))).contains("HA-1001", "100", "76");
     assertThat(failure(4, d -> d.confirmedPieces.put("HA-7777", 5L))).contains("HA-7777");
+  }
+
+  @Test
+  void piecesThatAreNotSetAsideForTheOrderTheyBelongTo() {
+    assertThat(failure(4, d -> d.heldPieces.clear())).as("the totals still agree")
+        .contains("2 of 2; ended orders with the wrong pieces set aside: 1", "NORTHLINE A is CONFIRMED", "24", "{}");
+    assertThat(failure(4, d -> d.heldPieces.put("NORTHLINE A", Map.of("HA-1001", 23L)))).contains("24", "23");
+    assertThat(failure(4, d -> d.heldPieces.put("NORTHLINE A", Map.of("HA-1001", 24L, "HA-1002", 1L))))
+        .contains("HA-1002");
+    assertThat(failure(4, d -> d.heldPieces.put("NORTHLINE B", Map.of("HA-1002", 5L))))
+        .contains("NORTHLINE B is REJECTED", "HA-1002=5");
+    assertThat(failure(4, d -> d.heldPieces.put("NORTHLINE Z", Map.of("HA-1002", 5L))))
+        .contains("NORTHLINE Z", "no order of ours");
+  }
+
+  @Test
+  void piecesOfAnOpenOrderAreLeftToCheck3() {
+    assertThat(failure(3, d -> {
+      d.orders.set(1, new Order("NORTHLINE", "B", "BOOKING", "content B"));
+      d.heldPieces.put("NORTHLINE B", Map.of("HA-1002", 5L));
+    })).contains("NORTHLINE B");
   }
 
   @Test

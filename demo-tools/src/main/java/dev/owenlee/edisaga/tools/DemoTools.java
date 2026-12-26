@@ -27,6 +27,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /** The commands behind {@code ./demo}. Exit code 0: fine, 1: something does not add up, 2: wrong use. */
@@ -102,7 +103,7 @@ public final class DemoTools {
     } catch (IllegalArgumentException e) {
       System.err.println(e.getMessage());
       System.exit(2);
-    } catch (UncheckedIOException e) {
+    } catch (UnreachableException e) {
       System.err.println(e.getMessage());
       System.exit(1);
     }
@@ -214,12 +215,24 @@ public final class DemoTools {
     return true;
   }
 
+  private static <T> T theCarrier(Supplier<T> question) {
+    try {
+      return question.get();
+    } catch (UncheckedIOException e) {
+      throw new UnreachableException("The carrier", e);
+    }
+  }
+
   private boolean carrier(List<String> words) {
     if (!words.isEmpty()) {
-      carrier.set(Faults.parse(words));
+      Faults faults = Faults.parse(words);
+      theCarrier(() -> {
+        carrier.set(faults);
+        return faults;
+      });
     }
-    System.out.println(carrier.faults());
-    System.out.println(carrier.numbers());
+    System.out.println(theCarrier(carrier::faults));
+    System.out.println(theCarrier(carrier::numbers));
     return true;
   }
 
@@ -269,16 +282,7 @@ public final class DemoTools {
         }
         Thread.sleep(500);
       }
-      List<Reconcile.Result> results = Reconcile.check(facts(databases));
-      if (onlyTheCarrierDisagrees(results) && !databases.comparedWithTheCarrier()) {
-        // It may have finished a booking after we cancelled it. Our next comparison with its list takes care of that.
-        System.out.println("The carrier has other bookings than we have orders, waiting for the next comparison");
-        while (!databases.comparedWithTheCarrier()
-            && Duration.between(start, Instant.now()).compareTo(patience) < 0) {
-          Thread.sleep(500);
-        }
-        results = Reconcile.check(facts(databases));
-      }
+      List<Reconcile.Result> results = CarrierPatience.check(world(databases, start.plus(patience)));
       for (Reconcile.Result result : results) {
         System.out.printf("%s  %d. %s%n", result.passed() ? "ok  " : "FAIL", result.number(), result.text());
         result.details().stream().limit(5).forEach(detail -> System.out.println("         " + detail));
@@ -292,14 +296,37 @@ public final class DemoTools {
     }
   }
 
-  private static boolean onlyTheCarrierDisagrees(List<Reconcile.Result> results) {
-    return results.stream().filter(r -> !r.passed()).map(Reconcile.Result::number).toList().equals(List.of(5));
+  private CarrierPatience.World world(Databases databases, Instant until) {
+    return new CarrierPatience.World() {
+      @Override
+      public Facts read() throws Exception {
+        return facts(databases);
+      }
+
+      @Override
+      public Instant now() {
+        return Instant.now();
+      }
+
+      @Override
+      public boolean waitForComparisonAfter(Instant moment) throws Exception {
+        System.out.println("The carrier has other bookings than we have orders, waiting for the next comparison");
+        while (!databases.comparedWithTheCarrierAfter(moment)) {
+          if (!Instant.now().isBefore(until)) {
+            return false;
+          }
+          Thread.sleep(500);
+        }
+        return true;
+      }
+    };
   }
 
   private Facts facts(Databases databases) throws Exception {
     return new Facts(folder.waiting(), folder.archive(), databases.files(), databases.messages(),
-        databases.orders(), databases.confirmedPieces(), databases.confirmedOrders(), carrier.bookings(),
-        databases.stock(), folder.contrls(), folder.answers(), deadLetters.count(Duration.ofSeconds(30)));
+        databases.orders(), databases.confirmedPieces(), databases.confirmedOrders(), databases.heldPieces(),
+        theCarrier(carrier::bookings), databases.stock(), folder.contrls(), folder.answers(),
+        deadLetters.count(Duration.ofSeconds(30)));
   }
 
   private boolean expect(Arguments arguments) throws Exception {

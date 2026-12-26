@@ -78,7 +78,8 @@ final class Reconcile {
     opened.stream().filter(po -> !sent.contains(po)).sorted()
         .forEach(po -> wrong.add(po + " is an order that nobody sent"));
     return result(2, "accepted %d, orders opened %d + messages for an existing PO %d = %d".formatted(
-        accepted.size(), facts.orders().size(), repeats, facts.orders().size() + repeats), accepted.size() == facts.orders().size() + repeats, wrong);
+        accepted.size(), facts.orders().size(), repeats, facts.orders().size() + repeats),
+        accepted.size() == facts.orders().size() + repeats, wrong);
   }
 
   private static Result everyOrderEnded(Facts facts) {
@@ -100,8 +101,31 @@ final class Reconcile {
       }
     }
     unknown.forEach((sku, pieces) -> wrong.add(sku + ": " + pieces + " pieces confirmed, but there is no such stock"));
-    return result(4, "SKUs where starting quantity = available + confirmed: %d of %d".formatted(
-        facts.stock().size() - (wrong.size() - unknown.size()), facts.stock().size()), true, wrong);
+    int right = facts.stock().size() - (wrong.size() - unknown.size());
+    List<String> wrongOrders = ordersWithWrongPieces(facts);
+    wrong.addAll(wrongOrders);
+    return result(4, ("SKUs where starting quantity = available + confirmed: %d of %d; "
+        + "ended orders with the wrong pieces set aside: %d, expected 0").formatted(right, facts.stock().size(),
+        wrongOrders.size()), true, wrong);
+  }
+
+  /** Totals can agree although the pieces of one order are gone. Orders that are still open are left to check 3. */
+  private static List<String> ordersWithWrongPieces(Facts facts) {
+    List<String> wrong = new ArrayList<>();
+    Map<String, Map<String, Long>> held = new TreeMap<>(facts.heldPieces());
+    for (Order order : facts.orders()) {
+      Map<String, Long> pieces = held.remove(order.po());
+      pieces = pieces == null ? Map.of() : pieces;
+      Map<String, Long> own = order.state().equals("CONFIRMED")
+          ? facts.confirmedOrders().getOrDefault(order.po(), Map.of()) : Map.of();
+      if (order.ended() && !pieces.equals(own)) {
+        wrong.add("%s is %s and should have pieces %s set aside, but inventory has %s for it".formatted(order.po(),
+            order.state(), new TreeMap<>(own), new TreeMap<>(pieces)));
+      }
+    }
+    held.forEach((po, pieces) -> wrong.add(
+        "inventory has pieces %s set aside for %s, which is no order of ours".formatted(new TreeMap<>(pieces), po)));
+    return wrong;
   }
 
   /** Our own records of the bookings are not asked: they could be wrong in the same way as the orders. */

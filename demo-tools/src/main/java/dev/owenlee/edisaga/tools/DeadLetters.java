@@ -18,8 +18,12 @@ import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.KafkaException;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.config.ConfigException;
+import org.apache.kafka.common.errors.DisconnectException;
 import org.apache.kafka.common.errors.GroupIdNotFoundException;
+import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
@@ -41,9 +45,28 @@ final class DeadLetters {
 
   private record Range(long from, long to) {}
 
+  private interface Question<T> {
+    T ask() throws ExecutionException, InterruptedException;
+  }
+
+  private static <T> T kafka(Question<T> question) throws ExecutionException, InterruptedException {
+    try {
+      return question.ask();
+    } catch (ExecutionException | KafkaException e) {
+      for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+        // ConfigException: there is no computer of that name, because the container does not run.
+        if (cause instanceof TimeoutException || cause instanceof DisconnectException
+            || cause instanceof ConfigException) {
+          throw new UnreachableException("Kafka", e);
+        }
+      }
+      throw e;
+    }
+  }
+
   /** @param patience how long Kafka may take for one answer */
   long count(Duration patience) throws ExecutionException, InterruptedException {
-    return waiting(patience).values().stream().mapToLong(r -> r.to() - r.from()).sum();
+    return kafka(() -> waiting(patience).values().stream().mapToLong(r -> r.to() - r.from()).sum());
   }
 
   private Map<TopicPartition, Range> waiting(Duration patience) throws ExecutionException, InterruptedException {
@@ -79,9 +102,9 @@ final class DeadLetters {
 
   /** Shows every one of them, and leaves them where they are. Returns how many. */
   long list(Consumer<DeadLetter> show) throws ExecutionException, InterruptedException {
-    return read((batch, consumer) -> batch.forEach(message -> show.accept(new DeadLetter(message.topic(),
+    return kafka(() -> read((batch, consumer) -> batch.forEach(message -> show.accept(new DeadLetter(message.topic(),
         message.key() == null ? "" : text(message.key()), Instant.ofEpochMilli(message.timestamp()),
-        error(message)))));
+        error(message))))));
   }
 
   /**
@@ -89,6 +112,10 @@ final class DeadLetters {
    * time. That is harmless, because every consumer knows the ids of the messages it has finished.
    */
   long resend() throws ExecutionException, InterruptedException {
+    return kafka(this::sendBack);
+  }
+
+  private long sendBack() throws ExecutionException, InterruptedException {
     try (var producer = new KafkaProducer<>(Map.of("bootstrap.servers", bootstrapServers, "acks", "all"),
         new ByteArraySerializer(), new ByteArraySerializer())) {
       return read((batch, consumer) -> {
