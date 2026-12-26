@@ -25,10 +25,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.kafka.core.KafkaTemplate;
 
+@ExtendWith(OutputCaptureExtension.class)
 class TranslationTest extends GatewayFixture {
 
   @Autowired OrderTranslator translator;
@@ -197,12 +201,14 @@ class TranslationTest extends GatewayFixture {
   }
 
   @Test
-  void onlyTheOldestOverdueMessagesAreReadAndAllAreCounted() throws Exception {
+  void onlyTheOldestOverdueMessagesAreReadAndAllAreCounted(CapturedOutput output) throws Exception {
     List<String> ids = takeIn("1", "2", "3", "4", "5", "6", "7");
     jdbc.sql("update edi_message set received_at = now() - interval '1 hour' - position * interval '1 minute'").update();
 
     assertThat(watch.overdue().number()).isEqualTo(7);
     assertThat(watch.overdue().oldest()).containsExactlyElementsOf(ids.reversed().subList(0, 5));
+    watch.check();
+    assertThat(output.getOut()).contains("7 accepted messages have had no answer for more than 10 minutes, the oldest");
   }
 
   @Test

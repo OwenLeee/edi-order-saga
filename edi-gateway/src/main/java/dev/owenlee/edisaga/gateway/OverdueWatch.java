@@ -52,7 +52,13 @@ class OverdueWatch {
     Overdue overdue = overdue();
     if (overdue.number() > 0) {
       log.error("{} accepted messages have had no answer for more than {}, the oldest are {}", overdue.number(),
-          overdueAfter, overdue.oldest());
+          inWords(overdueAfter), overdue.oldest());
     }
+  }
+
+  static String inWords(Duration time) {
+    boolean minutes = time.toSeconds() >= 60 && time.toSeconds() % 60 == 0;
+    long number = minutes ? time.toMinutes() : time.toSeconds();
+    return number + (minutes ? " minute" : " second") + (number == 1 ? "" : "s");
   }
 }
