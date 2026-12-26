@@ -30,7 +30,8 @@ import org.springframework.transaction.TransactionException;
 
 /**
  * Looks for files in the inbox. The files of one retailer are read one after the other, oldest first, because a later
- * file may be about an order in an earlier one. Every retailer has rounds of its own, so none waits for another.
+ * file may be about an order in an earlier one. Every retailer has rounds of its own, and one waits for another
+ * only when both have sent a large file.
  *
  * <p>A file is first moved out of the inbox, then read, then moved to the archive. In the inbox the retailer could
  * replace it at any moment, and we would archive a file that nobody has read.
@@ -99,7 +100,7 @@ class FileReceiver {
       try {
         // Read before, when only the move failed? Then only the move is tried again.
         if (!read.containsKey(file)) {
-          read.put(file, tries.read(file.name(), stopped.containsKey(file.name()),
+          read.put(file, tries.read(file.name(), Files.size(file.path()), stopped.containsKey(file.name()),
               () -> intake.takeIn(retailer, file.path(), originalName(file))));
         }
         archive(retailer, file.path(), read.get(file));

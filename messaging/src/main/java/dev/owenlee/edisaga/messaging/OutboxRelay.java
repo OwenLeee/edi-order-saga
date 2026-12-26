@@ -41,7 +41,10 @@ public class OutboxRelay {
   private final JdbcClient jdbc;
   private final TransactionTemplate transaction;
   private final KafkaOperations<String, String> kafka;
-  /** Keys whose next message the broker refused, and when to try again. */
+  /**
+   * Keys whose next message the broker refused, and when to try again. It has no limit on purpose: one entry is a short
+   * key, and the oldest messages always come first, so with a limit the good ones would wait behind the refused ones.
+   */
   private final Map<String, Instant> heldBack = new ConcurrentHashMap<>();
 
   public OutboxRelay(JdbcClient jdbc, PlatformTransactionManager transactions,
