@@ -38,3 +38,32 @@ drop() {
 demo() {
   ./demo "$@"
 }
+
+# For the scripts that need the carrier to be asked again soon, and our lists to be compared often.
+impatient() {
+  export DEMO_FIRST_RETRY=3s DEMO_LONGEST_RETRY=10s DEMO_CARRIER_CHECK=5s
+}
+
+compose() {
+  if docker compose version >/dev/null 2>&1; then
+    docker compose "$@"
+  else
+    docker-compose "$@"
+  fi
+}
+
+# container SERVICE: its name
+container() {
+  echo "edi-order-saga-$1-1"
+}
+
+# number NAME: one of the numbers of status
+number() {
+  ./demo status | tr -s ' ' '\n' | awk -v name="$1" 'before == name && /^-?[0-9]+$/ { print } { before = $0 }'
+}
+
+# ends_well name=number ...: waits for these numbers, and nothing is left over
+ends_well() {
+  demo expect --wait 240 "$@" inProgress=0 deadLetters=0 needsAttention=0
+  demo reconcile
+}

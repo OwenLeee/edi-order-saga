@@ -3,7 +3,9 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-all="bad-message same-file-twice same-po-two-files translator-stopped"
+all="bad-message same-file-twice same-po-two-files translator-stopped
+kill-inventory kill-order kill-shipment kafka-restart restart-across-cancel-date slow-consumer poison-message"
+all="${all//$'\n'/ }"
 
 names="$*"
 [ "$names" != all ] || names="$all"
