@@ -313,6 +313,7 @@ public final class DemoTools {
         System.out.println("The carrier has other bookings than we have orders, waiting for the next comparison");
         while (!databases.comparedWithTheCarrierAfter(moment)) {
           if (!Instant.now().isBefore(until)) {
+            System.out.println("No comparison got through in time, so this may still go away");
             return false;
           }
           Thread.sleep(500);

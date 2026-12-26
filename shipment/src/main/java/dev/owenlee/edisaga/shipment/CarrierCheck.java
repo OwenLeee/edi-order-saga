@@ -85,8 +85,8 @@ class CarrierCheck {
   private void sayWhenOverdue(String failure) {
     Instant since = shipments.lastCompared().orElse(serviceStartedAt);
     if (!since.plus(overdueAfter).isAfter(Instant.now())) {
-      log.error("No comparison with the carrier's list has got through since {}, so nobody would notice a booking that"
-          + " it finished after we cancelled it. The last try failed: {}", since, failure);
+      log.error("No comparison with the carrier's list has got through since {}, so a booking that it finished after we"
+          + " cancelled it may still be there. The last try failed: {}", since, failure);
     }
   }
 

@@ -13,8 +13,8 @@ else decides that.
 - One row in one database says where an order stands. `./demo show` prints its history, and one query finds every order
   that has been waiting too long.
 - The other two services stay simple. They know nothing about each other, or about why something is undone.
-- There are seven states. That is little enough to write by hand, and writing it by hand shows what an engine would do
-  for us: a state, a version for each command, a time to look again, and undo steps that are never given up.
+- There are seven states. That is little enough for our own code, and our own code shows what an engine would do for us:
+  a state, a version for each command, a time to look again, and undo steps that are never given up.
 
 **What else was possible**
 
