@@ -7,7 +7,7 @@
 **Why**
 
 - Messages about one PO keep their order, while different POs can be handled at the same time, by up to 6
-  consumers. The key gives us both. For now every service runs one consumer.
+  consumers. The key gives us both. For now every service reads each topic with one consumer.
 - A message is not gone once it has been read. The original EDI messages stay in `edi.messages.raw` for 7 days, so after
   a mistake in the translation they can be read again from an older position.
 

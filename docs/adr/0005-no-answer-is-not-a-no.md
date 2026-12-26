@@ -6,15 +6,16 @@
 
 - We ask again with the same `Idempotency-Key`, so that the carrier books once however often we ask. The pauses grow,
   and only the order's cancel date ends the asking. There is no largest number of tries.
-- After the cancel date we always cancel, also when we have never heard of a booking.
-- If the cancellation finds a booking that was made in time, the order is confirmed after all. What counts is the time
-  that the carrier wrote on the booking, not when we heard of it.
+- After the cancel date we always cancel, even when we have never heard of a booking.
+- If `shipment` already knows of a booking that was made in time, the order is confirmed after all. What counts is the
+  time that the carrier wrote on the booking, not when `order` hears of it. A booking whose answer never reached us is
+  cancelled, even if it was made in time.
 - Once a minute the carrier's list of bookings is compared with our records, and every booking that belongs to a
   cancelled order is cancelled again. A carrier may still finish a booking after it told us that there is none.
   When no comparison gets through for 10 minutes, that is an error in the log.
 
 **Why.** Both guesses are expensive. Taking silence for a no sends a truck to an order that we refused. Taking it for a
-yes promises a truck that nobody ordered.
+yes promises a truck that nobody has booked.
 
 **What else was possible**
 

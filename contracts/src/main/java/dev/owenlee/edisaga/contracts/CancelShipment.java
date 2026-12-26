@@ -5,6 +5,6 @@ import java.time.Instant;
 /**
  * Undoes the transport of an order, also when nobody knows whether it was booked.
  *
- * @param unlessBookedBy a booking that the carrier made by then is kept; null: undo it in any case
+ * @param unlessBookedBy a booking that we know of is kept when the carrier made it by then; null: undo it in any case
  */
 public record CancelShipment(Instant unlessBookedBy) {}
