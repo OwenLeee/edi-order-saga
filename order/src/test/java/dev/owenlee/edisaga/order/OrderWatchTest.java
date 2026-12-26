@@ -29,7 +29,8 @@ class OrderWatchTest extends OrderFixture {
     jdbc.sql("""
         insert into purchase_order (retailer, po_number, state, cancel_at, lines, content_hash, opened_by, version,
                                     retry_at)
-        select 'NORTHLINE', 'PO-' || i, 'BOOKING', now() + interval '1 day', ?::jsonb, 'x', '000001-0001', 2, now()
+        select 'NORTHLINE', 'PO-' || i, 'BOOKING', now() + interval '1 day', ?::jsonb, 'x', '000001-0001', 2,
+               now() - interval '1 second'
         from generate_series(?, ?) as i""").params(lines, from, to).update();
   }
 
@@ -46,11 +47,11 @@ class OrderWatchTest extends OrderFixture {
 
     flow.shipmentReplied(reply(2, UNAVAILABLE));
     assertThat(watch.check()).isZero();
-    set("retry_at = now()");
+    set("retry_at = now() - interval '1 second'");
     assertThat(watch.check()).isEqualTo(1);
-    set("reply_due_at = now()");
+    set("reply_due_at = now() - interval '1 second'");
     assertThat(watch.check()).isEqualTo(1);
-    set("cancel_at = now()");
+    set("cancel_at = now() - interval '1 second'");
     assertThat(watch.check()).isEqualTo(1);
     assertThat(watch.check()).isZero();
 

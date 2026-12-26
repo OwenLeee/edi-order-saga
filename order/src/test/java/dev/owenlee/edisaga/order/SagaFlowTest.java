@@ -157,7 +157,7 @@ class SagaFlowTest extends OrderFixture {
       assertThat(lookAgain()).as("not before it is time").isFalse();
       pauses.add(jdbc.sql("select round(extract(epoch from retry_at - updated_at)) from purchase_order")
           .query(Long.class).single());
-      set("retry_at = now()");
+      set("retry_at = now() - interval '1 second'");
       assertThat(lookAgain()).isTrue();
       assertThat(lookAgain()).as("asked once").isFalse();
     }
@@ -193,7 +193,7 @@ class SagaFlowTest extends OrderFixture {
     bookingOrder();
     if (waitingForARetry) {
       flow.shipmentReplied(reply(2, UNAVAILABLE));
-      set("retry_at = now()");
+      set("retry_at = now() - interval '1 second'");
     }
     assertThat(jdbc.sql("select retry_at is not null from purchase_order").query(Boolean.class).single())
         .isEqualTo(waitingForARetry);
@@ -243,7 +243,7 @@ class SagaFlowTest extends OrderFixture {
     orderIn(OrderState.CANCELLING);
     for (int i = 0; i < 20; i++) {
       flow.shipmentReplied(reply(3, UNAVAILABLE));
-      set("retry_at = now()");
+      set("retry_at = now() - interval '1 second'");
       assertThat(lookAgain()).isTrue();
     }
     assertThat(orders()).containsExactly("CANCELLING 3");
@@ -251,7 +251,7 @@ class SagaFlowTest extends OrderFixture {
 
     flow.shipmentReplied(reply(3, CANCELLED));
     for (int i = 0; i < 20; i++) {
-      set("reply_due_at = now()");
+      set("reply_due_at = now() - interval '1 second'");
       assertThat(lookAgain()).isTrue();
     }
     assertThat(orders()).containsExactly("RELEASING 4");
@@ -265,7 +265,7 @@ class SagaFlowTest extends OrderFixture {
     List<String> before = commands();
     List<String> waiting = orders();
     assertThat(lookAgain()).isFalse();
-    set("reply_due_at = now()");
+    set("reply_due_at = now() - interval '1 second'");
 
     assertThat(lookAgain()).isTrue();
 
@@ -287,9 +287,9 @@ class SagaFlowTest extends OrderFixture {
   @Test
   void theMarkSaysSinceWhen() {
     bookingOrder();
-    set("reply_due_at = now()");
+    set("reply_due_at = now() - interval '1 second'");
     lookAgain();
-    set("reply_due_at = now(), needs_attention_since = now() - interval '1 hour'");
+    set("reply_due_at = now() - interval '1 second', needs_attention_since = now() - interval '1 hour'");
     lookAgain();
 
     assertThat(jdbc.sql("select needs_attention_since < now() - interval '59 minutes' from purchase_order")
@@ -404,7 +404,7 @@ class SagaFlowTest extends OrderFixture {
       clean();
       bookingOrder();
       flow.shipmentReplied(reply(2, UNAVAILABLE));
-      set("retry_at = now()");
+      set("retry_at = now() - interval '1 second'");
       long id = orderId();
 
       together(() -> flow.lookAgain(id), () -> flow.lookAgain(id));
