@@ -4,10 +4,10 @@ spring:
   config:
     import: classpath:messaging.yaml
   datasource:
-    url: jdbc:postgresql://localhost:57432/shipment
+    url: jdbc:postgresql://localhost:27432/shipment
     username: shipment
   kafka:
-    bootstrap-servers: localhost:57092
+    bootstrap-servers: localhost:27092
     consumer:
       # A carrier that does not answer costs 2 s for each command. 20 of them fit into the longest time that Kafka
       # waits for a consumer before it takes it for dead, with much room left.

@@ -92,7 +92,7 @@ case "$command" in
     ;;
   ui)
     compose --profile ui up --detach --wait kafka-ui
-    echo "Kafka UI: http://localhost:57080"
+    echo "Kafka UI: http://localhost:27080"
     ;;
   break)
     exec ./break/run.sh "$@"

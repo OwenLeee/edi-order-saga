@@ -4,9 +4,9 @@ spring:
   config:
     import: classpath:messaging.yaml
   datasource:
-    url: jdbc:postgresql://localhost:57432/inventory
+    url: jdbc:postgresql://localhost:27432/inventory
     username: inventory
   kafka:
-    bootstrap-servers: localhost:57092
+    bootstrap-servers: localhost:27092
   flyway:
     locations: classpath:db/messaging,classpath:db/migration

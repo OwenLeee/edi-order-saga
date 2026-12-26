@@ -36,8 +36,8 @@ public final class DemoTools {
       DateTimeFormatter.ofPattern("HH:mm:ss.SSS").withZone(ZoneOffset.UTC);
 
   private final DataFolder folder = new DataFolder(Path.of(setting("DEMO_DATA", "data")));
-  private final String databaseHost = setting("DEMO_POSTGRES", "localhost:57432");
-  private final DeadLetters deadLetters = new DeadLetters(setting("DEMO_KAFKA", "localhost:57092"));
+  private final String databaseHost = setting("DEMO_POSTGRES", "localhost:27432");
+  private final DeadLetters deadLetters = new DeadLetters(setting("DEMO_KAFKA", "localhost:27092"));
   private final CarrierControl carrier = new CarrierControl(
       URI.create(setting("DEMO_CARRIER", "http://localhost:8080")));
   private final Duration overdueAfter = Duration.parse(
