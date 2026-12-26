@@ -21,12 +21,14 @@ You need Docker with Compose, and bash. Nothing else has to be installed.
 
 `./demo status` shows the numbers, `./demo show NORTHLINE PO-1-00040` what happened to one order, and `./demo down`
 removes everything again, except the images it has built; `./demo down --images` removes those too. `./demo help` lists
-the rest.
+the rest. Run `./demo down` before you go on with a newer version of this repository, because it has to start with empty
+databases.
 
 To send a file of your own, write it into `data/inbox/NORTHLINE` under another name, for example `orders.edi.tmp`, and
 rename it to `orders.edi` when it is complete. The gateway leaves names alone that do not end with `.edi`.
 A file may have up to 25 MB, and up to 200,000 messages and mistakes together. A larger one is refused as a whole.
-Of the files over 5 MB only one is read at a time; smaller ones go on next to it.
+Of the files over 5 MB only one is read at a time. Smaller ones of other retailers go on next to it, but those of the
+same retailer wait behind it, because a later file may be about an order in an earlier one.
 
 ## How an order travels
 
@@ -67,6 +69,9 @@ Of the files over 5 MB only one is read at a time; smaller ones go on next to it
 - Commands say "set the reservation to 10", not "take 10 more", and carry a version.
 - The carrier is asked again with the same key until the cancel date, so it books once however often we ask. After a
   cancellation its list is compared with ours every minute, in case it finished a booking later.
+  When no comparison gets through for 10 minutes, the log says so as an error.
+- When the carrier is away on the cancel date, the retailer hears its "no" only after the carrier is back, because we do
+  not give up a booking that we could not cancel.
 - When our own database is down, messages wait. When a message itself is the problem, it goes to a dead-letter topic
   after three tries, and the next one is handled.
   `./demo dead-letters` lists them, and `./demo dead-letters resend` sends them back once the reason is gone.
@@ -100,6 +105,7 @@ that was read, and exits with 1 when any two do not agree.
 | `carrier-down` | it is down for a minute, in three different ways |
 
 `./demo carrier` lists what else the carrier can do wrong, and `./demo carrier refuseEvery=5` makes it do that.
+It keeps all its bookings in memory, and ends somewhat above 100,000 of them.
 
 ## What works, and what comes later
 
