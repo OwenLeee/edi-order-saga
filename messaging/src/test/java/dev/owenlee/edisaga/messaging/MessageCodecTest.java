@@ -3,6 +3,8 @@ package dev.owenlee.edisaga.messaging;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.owenlee.edisaga.contracts.BookShipment;
+import dev.owenlee.edisaga.contracts.CancelShipment;
 import dev.owenlee.edisaga.contracts.Envelope;
 import dev.owenlee.edisaga.contracts.OrderLine;
 import dev.owenlee.edisaga.contracts.OrderOutcome;
@@ -12,6 +14,8 @@ import dev.owenlee.edisaga.contracts.RawMessage;
 import dev.owenlee.edisaga.contracts.ReservationResult;
 import dev.owenlee.edisaga.contracts.ReservationStatus;
 import dev.owenlee.edisaga.contracts.SetReservation;
+import dev.owenlee.edisaga.contracts.ShipmentResult;
+import dev.owenlee.edisaga.contracts.ShipmentStatus;
 import dev.owenlee.edisaga.contracts.StockLine;
 import java.time.Instant;
 import java.util.List;
@@ -32,6 +36,11 @@ class MessageCodecTest {
         new SetReservation(List.of(new StockLine("HA-1001", 24))),
         new ReservationResult(ReservationStatus.REFUSED, "not enough stock for HA-1020"),
         new ReservationResult(ReservationStatus.RESERVED, null),
+        new BookShipment(List.of(new StockLine("HA-1001", 24))),
+        new CancelShipment(Instant.parse("2026-12-26T18:04:00Z")),
+        new CancelShipment(null),
+        new ShipmentResult(ShipmentStatus.BOOKED, "CR-00000001", Instant.parse("2026-12-26T18:03:59.123Z"), null),
+        new ShipmentResult(ShipmentStatus.REFUSED, null, null, "no truck on that day"),
         new OrderOutcome(OutcomeStatus.ACCEPTED, null));
   }
 
@@ -45,6 +54,18 @@ class MessageCodecTest {
     assertThat(back).isEqualTo(message);
     assertThat(back.type()).isEqualTo(body.getClass().getSimpleName());
     assertThat(back.key()).isEqualTo("NORTHLINE:PO+77'A");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "null", "not json", "{}", "[1]", "{\"type\":{}}"})
+  void textThatIsNotAMessageHasNoType(String text) {
+    assertThat(codec.typeOf(text)).isEmpty();
+  }
+
+  @Test
+  void theTypeIsKnownWithoutReadingTheRest() {
+    assertThat(codec.typeOf(codec.write(Envelope.of("BAYSIDE", "PO-1", 1, "000001-0001", new CancelShipment(null)))))
+        .isEqualTo("CancelShipment");
   }
 
   @Test

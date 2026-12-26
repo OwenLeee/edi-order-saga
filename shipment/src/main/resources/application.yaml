@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: shipment
+  config:
+    import: classpath:messaging.yaml
+  datasource:
+    url: jdbc:postgresql://localhost:57432/shipment
+    username: shipment
+  kafka:
+    bootstrap-servers: localhost:57092
+    consumer:
+      # A carrier that does not answer costs 2 s for each command. 20 of them fit into the longest time that Kafka
+      # waits for a consumer before it takes it for dead, with much room left.
+      max-poll-records: 20
+      max-poll-interval: 5m
+  flyway:
+    locations: classpath:db/messaging,classpath:db/migration
+
+edisaga:
+  carrier:
+    url: http://localhost:8080
+    connect-within: 1s
+    answer-within: 2s
+    page-within: 10s          # for one page of the list of all bookings
+    check-every: 1m           # how often our records are compared with that list

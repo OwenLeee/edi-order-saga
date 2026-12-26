@@ -19,11 +19,24 @@ public final class MessageCodec {
     return json.writeValueAsString(message);
   }
 
+  /** The type of the body, for a topic with more than one; "" when the text is not a message of ours. */
+  public String typeOf(String text) {
+    try {
+      return typeOf(json.readTree(text));
+    } catch (JacksonException e) {
+      return "";
+    }
+  }
+
+  private static String typeOf(JsonNode tree) {
+    return tree == null ? "" : tree.path("type").asString("");
+  }
+
   /** IllegalArgumentException when the text is not a message, or holds another type of body. */
   public <T> Envelope<T> read(String text, Class<T> bodyType) {
     try {
       JsonNode tree = json.readTree(text);
-      String type = tree == null ? "" : tree.path("type").asString("");
+      String type = typeOf(tree);
       if (!type.equals(bodyType.getSimpleName())) {
         throw new IllegalArgumentException(
             "expected a message of type " + bodyType.getSimpleName() + " but got '" + type + "'");

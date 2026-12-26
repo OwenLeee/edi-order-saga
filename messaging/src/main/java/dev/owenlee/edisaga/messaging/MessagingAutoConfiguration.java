@@ -36,6 +36,8 @@ public class MessagingAutoConfiguration {
       Topics.ORDERS_INBOUND, List.of("order-inbound"),
       Topics.INVENTORY_COMMANDS, List.of("inventory"),
       Topics.INVENTORY_REPLIES, List.of("order-inventory"),
+      Topics.SHIPMENT_COMMANDS, List.of("shipment"),
+      Topics.SHIPMENT_REPLIES, List.of("order-shipment"),
       Topics.ORDER_OUTCOMES, List.of("gateway-outcomes"));
 
   @Bean
@@ -74,8 +76,9 @@ public class MessagingAutoConfiguration {
         builder.config(TopicConfig.RETENTION_MS_CONFIG, String.valueOf(Duration.ofDays(7).toMillis()));
       }
       topics.add(builder.build());
+      // Without a time limit. With Kafka's own of 7 days a message that nobody has looked at would vanish.
       groups.forEach(group -> topics.add(TopicBuilder.name(Topics.deadLetters(topic, group))
-          .partitions(Topics.PARTITIONS).replicas(1).build()));
+          .partitions(Topics.PARTITIONS).replicas(1).config(TopicConfig.RETENTION_MS_CONFIG, "-1").build()));
     });
     return new NewTopics(topics.toArray(NewTopic[]::new));
   }

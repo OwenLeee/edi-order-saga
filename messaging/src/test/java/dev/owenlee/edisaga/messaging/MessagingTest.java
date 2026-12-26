@@ -21,6 +21,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AlterConfigOp;
+import org.apache.kafka.clients.admin.ConfigEntry;
 import org.apache.kafka.clients.admin.TopicDescription;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.config.ConfigResource;
@@ -230,7 +232,10 @@ class MessagingTest {
       assertThat(processed.firstTime("one", id)).isTrue();
       t.setRollbackOnly();
     });
+    assertThat(processed.seen("one", id)).isFalse();
     assertThat(transaction.<Boolean>execute(t -> processed.firstTime("one", id))).isTrue();
+    assertThat(processed.seen("one", id)).isTrue();
+    assertThat(processed.seen("another", id)).isFalse();
     assertThat(transaction.<Boolean>execute(t -> processed.firstTime("one", id))).isFalse();
     assertThat(transaction.<Boolean>execute(t -> processed.firstTime("another", id))).isTrue();
   }
@@ -301,6 +306,8 @@ class MessagingTest {
           "orders.inbound", "orders.inbound.order-inbound.dlt",
           "inventory.commands", "inventory.commands.inventory.dlt",
           "inventory.replies", "inventory.replies.order-inventory.dlt",
+          "shipment.commands", "shipment.commands.shipment.dlt",
+          "shipment.replies", "shipment.replies.order-shipment.dlt",
           "orders.outcomes", "orders.outcomes.gateway-outcomes.dlt")).allTopicNames().get();
       assertThat(found.values()).allSatisfy(topic -> assertThat(topic.partitions()).hasSize(6));
 
@@ -308,5 +315,24 @@ class MessagingTest {
       assertThat(client.describeConfigs(List.of(raw)).all().get().get(raw).get("retention.ms").value())
           .isEqualTo(String.valueOf(Duration.ofDays(7).toMillis()));
     }
+  }
+
+  @Test
+  void deadLettersAreKeptForEverAlsoInATopicFromAnOlderVersion() throws Exception {
+    ConfigResource topic = new ConfigResource(ConfigResource.Type.TOPIC, "inventory.commands.inventory.dlt");
+    try (Admin client = Admin.create(admin.getConfigurationProperties())) {
+      assertThat(retention(client, topic)).isEqualTo("-1");
+      client.incrementalAlterConfigs(Map.of(topic, List.of(new AlterConfigOp(
+          new ConfigEntry("retention.ms", "604800000"), AlterConfigOp.OpType.SET)))).all().get();
+      await().atMost(SOON).until(() -> retention(client, topic).equals("604800000"));
+
+      admin.initialize();
+
+      await().atMost(SOON).until(() -> retention(client, topic).equals("-1"));
+    }
+  }
+
+  private static String retention(Admin client, ConfigResource topic) throws Exception {
+    return client.describeConfigs(List.of(topic)).all().get().get(topic).get("retention.ms").value();
   }
 }

@@ -9,6 +9,8 @@ public final class Topics {
   public static final String ORDERS_INBOUND = "orders.inbound";
   public static final String INVENTORY_COMMANDS = "inventory.commands";
   public static final String INVENTORY_REPLIES = "inventory.replies";
+  public static final String SHIPMENT_COMMANDS = "shipment.commands";
+  public static final String SHIPMENT_REPLIES = "shipment.replies";
   /** How each order ended, for the answer to the retailer. */
   public static final String ORDER_OUTCOMES = "orders.outcomes";
 

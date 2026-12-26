@@ -24,6 +24,7 @@
     <module>edi-gateway</module>
     <module>order</module>
     <module>inventory</module>
+    <module>shipment</module>
     <module>demo-tools</module>
   </modules>
 

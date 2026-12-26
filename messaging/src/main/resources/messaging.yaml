@@ -3,6 +3,7 @@ spring:
   kafka:
     admin:
       fail-fast: true                 # without its topics a service is of no use: stop and be started again
+      modify-topic-configs: true      # a topic that is already there gets the settings of a newer version too
     consumer:
       auto-offset-reset: earliest     # a new group reads what was sent before it existed
       enable-auto-commit: false

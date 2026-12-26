@@ -1,0 +1,5 @@
+edisaga:
+  retry:
+    their-fault-delay: 100ms    # do not wait long for a message that will never work
+  carrier:
+    check-scheduled: false      # the tests decide when the lists are compared

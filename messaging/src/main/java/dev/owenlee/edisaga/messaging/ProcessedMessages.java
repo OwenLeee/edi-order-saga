@@ -22,4 +22,10 @@ public class ProcessedMessages {
         .params(consumer, messageId)
         .update() == 1;
   }
+
+  /** Only looks, for a consumer that has work to do before it can remember the id. */
+  public boolean seen(String consumer, UUID messageId) {
+    return jdbc.sql("select exists (select 1 from processed_message where consumer = ? and message_id = ?)")
+        .params(consumer, messageId).query(Boolean.class).single();
+  }
 }

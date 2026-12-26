@@ -13,6 +13,7 @@ COPY carrier-sim/pom.xml carrier-sim/
 COPY edi-gateway/pom.xml edi-gateway/
 COPY order/pom.xml order/
 COPY inventory/pom.xml inventory/
+COPY shipment/pom.xml shipment/
 COPY demo-tools/pom.xml demo-tools/
 RUN ./mvnw -q -B -DskipTests -Dspring-boot.repackage.skip=true package
 COPY . .
@@ -36,6 +37,16 @@ ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-XX:+ExitOnO
 FROM program AS inventory
 COPY --from=build /src/inventory/target/inventory-*.jar app.jar
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
+
+FROM program AS shipment
+COPY --from=build /src/shipment/target/shipment-*.jar app.jar
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
+
+FROM program AS carrier-sim
+COPY --from=build /src/carrier-sim/target/lib lib
+COPY --from=build /src/carrier-sim/target/carrier-sim-*.jar app.jar
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=50", "-XX:+UseSerialGC", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar", \
+  "/journal/bookings"]
 
 FROM program AS tools
 COPY --from=build /src/demo-tools/target/lib lib
