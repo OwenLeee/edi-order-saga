@@ -2,6 +2,7 @@ package dev.owenlee.edisaga.order;
 
 import dev.owenlee.edisaga.contracts.OrderReceived;
 import dev.owenlee.edisaga.contracts.ReservationResult;
+import dev.owenlee.edisaga.contracts.ShipmentResult;
 import dev.owenlee.edisaga.contracts.Topics;
 import dev.owenlee.edisaga.messaging.MessageCodec;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -26,5 +27,10 @@ class OrderListeners {
   @KafkaListener(id = OrderFlow.INVENTORY, topics = Topics.INVENTORY_REPLIES)
   void inventoryReply(String text) {
     flow.inventoryReplied(codec.read(text, ReservationResult.class));
+  }
+
+  @KafkaListener(id = OrderFlow.SHIPMENT, topics = Topics.SHIPMENT_REPLIES)
+  void shipmentReply(String text) {
+    flow.shipmentReplied(codec.read(text, ShipmentResult.class));
   }
 }

@@ -1,0 +1,5 @@
+edisaga:
+  saga:
+    scheduled: false        # the tests decide when the watch looks
+  retry:
+    their-fault-delay: 100ms    # do not wait long for a message that will never work

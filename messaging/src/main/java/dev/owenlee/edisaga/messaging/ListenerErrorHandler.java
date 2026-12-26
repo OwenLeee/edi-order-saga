@@ -24,7 +24,7 @@ import org.springframework.util.backoff.FixedBackOff;
  *
  * <p>Anything else: three tries, then the message goes to the dead letters and the next one is handled.
  */
-class ListenerErrorHandler extends DefaultErrorHandler {
+public class ListenerErrorHandler extends DefaultErrorHandler {
 
   private static final Set<String> SQL_STATES_OF_AN_UNREACHABLE_DATABASE = Set.of("08", "40", "53", "57");
 
@@ -58,7 +58,8 @@ class ListenerErrorHandler extends DefaultErrorHandler {
     waitForever.clearThreadState();
   }
 
-  static boolean isOurFault(Throwable thrown) {
+  /** True when our own database cannot be reached or gave up, so that the same work can succeed later. */
+  public static boolean isOurFault(Throwable thrown) {
     for (Throwable e = thrown; e != null; e = e.getCause()) {
       if (e instanceof CannotCreateTransactionException || e instanceof DataAccessResourceFailureException
           || e instanceof TransientDataAccessException || e instanceof RecoverableDataAccessException) {
