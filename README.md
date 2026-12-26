@@ -3,6 +3,7 @@
 <p align="center">
   <a href="docs/architecture.md">Architecture</a> · <a href="docs/adr/">Decision records</a> · <a href="docs/limits.md">Limits</a> · <a href="#run-it-locally">Run it locally</a>
 </p>
+<p align="center"><a href="https://github.com/OwenLeee/edi-order-saga/actions/workflows/ci.yml"><img src="https://github.com/OwenLeee/edi-order-saga/actions/workflows/ci.yml/badge.svg" alt="CI status"></a></p>
 
 # edi-order-saga
 

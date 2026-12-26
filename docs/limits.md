@@ -65,7 +65,8 @@ This is stage 2 of 4: orders come in, get stock and a transport, and are undone 
 - The three retailers are made up. Their files use a small part of EDIFACT: ORDERS and ORDRSP of D.01B, and CONTRL in
   version D.3, with the segments that these examples need. No real retailer has tested them, and no real carrier.
 - It was tested on macOS and on Ubuntu 26.04, both on an ARM processor: all tests, "Run it locally" and all 17 scripts.
-  Windows and other processors have not been tried.
+  On an x86-64 processor GitHub runs the tests and "Run it locally" after every change, but not the 17 scripts. Windows
+  has not been tried.
 
 ## What it refuses because of its size
 
