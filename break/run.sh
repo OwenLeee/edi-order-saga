@@ -4,7 +4,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 all="bad-message same-file-twice same-po-two-files translator-stopped
-kill-inventory kill-order kill-shipment kafka-restart restart-across-cancel-date slow-consumer poison-message"
+kill-inventory kill-order kill-shipment kafka-restart restart-across-cancel-date slow-consumer poison-message
+carrier-rejects carrier-booked-but-timeout carrier-ignores-some carrier-cancel-fails carrier-books-late carrier-down"
 all="${all//$'\n'/ }"
 
 names="$*"
