@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - run: ./mvnw --batch-mode --no-transfer-progress verify
+
+  # What a visitor does: "Run it locally" in the README.
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./demo up
+      - run: ./demo carrier refuseEvery=34
+      - run: ./demo send --pos 500 --bad 3
+      - run: ./demo reconcile
+      - if: failure()
+        run: docker compose logs --tail 200
+      - run: ./demo down
+        if: always()
