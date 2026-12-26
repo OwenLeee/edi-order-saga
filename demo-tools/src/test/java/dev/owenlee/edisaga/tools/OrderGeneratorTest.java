@@ -1,6 +1,7 @@
 package dev.owenlee.edisaga.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.owenlee.edisaga.edi.EdiOrder;
 import dev.owenlee.edisaga.edi.EdiOrderLine;
@@ -78,5 +79,27 @@ class OrderGeneratorTest {
     assertThat(generate(500, 0, 50)).extracting(OrderGenerator.OrderFile::name).doesNotHaveDuplicates().hasSize(12);
     assertThat(new OrderGenerator(1, NOW).files(10, 0, 50, Optional.of(RetailerProfile.BAYSIDE)))
         .singleElement().satisfies(f -> assertThat(f.retailer()).isEqualTo(RetailerProfile.BAYSIDE));
+  }
+
+  @Test
+  void theCancelDateIsTheFirstFullMinuteFarEnoughAway() throws Exception {
+    for (RetailerProfile retailer : List.of(RetailerProfile.NORTHLINE, RetailerProfile.BAYSIDE)) {
+      Instant date = OrderGenerator.cancelDateIn(60, NOW, Optional.of(retailer));
+      assertThat(date).isEqualTo("2026-12-24T18:04:00Z");
+      assertThat(OrderGenerator.cancelDateIn(49, NOW, Optional.of(retailer))).isEqualTo("2026-12-24T18:03:00Z");
+      assertThat(OrderGenerator.cancelDateIn(50, NOW, Optional.of(retailer))).isEqualTo("2026-12-24T18:04:00Z");
+
+      assertThat(read(new OrderGenerator(1, NOW, date).files(10, 0, 50, Optional.of(retailer))))
+          .hasSize(10).allSatisfy(r -> assertThat(r.order().orElseThrow().cancelAt()).isEqualTo(date));
+    }
+  }
+
+  @Test
+  void aRetailerThatWritesWholeDaysCannotHaveACancelDateSoon() {
+    for (Optional<RetailerProfile> retailer : List.of(Optional.of(RetailerProfile.ORCHARD),
+        Optional.<RetailerProfile>empty())) {
+      assertThatThrownBy(() -> OrderGenerator.cancelDateIn(60, NOW, retailer))
+          .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("NORTHLINE or BAYSIDE");
+    }
   }
 }

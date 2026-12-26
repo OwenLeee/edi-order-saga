@@ -1,19 +1,26 @@
 package dev.owenlee.edisaga.tools;
 
+import dev.owenlee.edisaga.carrier.Booking;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Everything reconcile compares, from five independent places: the archived files, the answer files, and the
- * databases of the three services.
+ * Everything reconcile compares, from independent places: the archived files, the answer files, the databases of the
+ * services, and the carrier itself.
  *
  * @param waiting         files in the inbox, and files that were moved out of it but are not finished
  * @param confirmedPieces pieces per SKU in CONFIRMED orders, from the order database
+ * @param confirmedOrders pieces per SKU of each CONFIRMED order, by {@link Order#po()}
+ * @param bookings        what the carrier says it has
  * @param contrls         receipt numbers of the CONTRL files in the outbox folders
  */
 record Facts(int waiting, List<ArchivedFile> archive, List<ReceivedFile> files,
-             List<Message> messages, List<Order> orders, Map<String, Long> confirmedPieces, List<Stock> stock,
+             List<Message> messages, List<Order> orders, Map<String, Long> confirmedPieces,
+             Map<String, Map<String, Long>> confirmedOrders, List<Booking> bookings, List<Stock> stock,
              List<Long> contrls, List<Answer> answers, long deadLetters) {
+
+  private static final Set<String> ENDS = Set.of("CONFIRMED", "REJECTED", "CANCELLED");
 
   /**
    * @param cameAgain a file that we had already, kept in a folder of its own
@@ -36,6 +43,10 @@ record Facts(int waiting, List<ArchivedFile> archive, List<ReceivedFile> files,
 
     String po() {
       return retailer + " " + poNumber;
+    }
+
+    boolean ended() {
+      return ENDS.contains(state);
     }
   }
 

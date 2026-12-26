@@ -1,5 +1,6 @@
 package dev.owenlee.edisaga.tools;
 
+import dev.owenlee.edisaga.carrier.Booking;
 import dev.owenlee.edisaga.tools.Facts.Answer;
 import dev.owenlee.edisaga.tools.Facts.ArchivedFile;
 import dev.owenlee.edisaga.tools.Facts.Message;
@@ -13,10 +14,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/** Proves that nothing was lost and nothing was done twice. Check 5, the carrier's bookings, comes in stage 2. */
+/** Proves that nothing was lost and nothing was done twice. */
 final class Reconcile {
 
   private Reconcile() {}
@@ -25,7 +27,7 @@ final class Reconcile {
 
   static List<Result> check(Facts facts) {
     return List.of(messagesInFiles(facts), ordersOpened(facts), everyOrderEnded(facts), stockAddsUp(facts),
-        everyoneIsAnswered(facts), noDeadLetters(facts));
+        theCarrierAgrees(facts), everyoneIsAnswered(facts), noDeadLetters(facts));
   }
 
   private static Result messagesInFiles(Facts facts) {
@@ -81,7 +83,7 @@ final class Reconcile {
 
   private static Result everyOrderEnded(Facts facts) {
     List<String> open = facts.orders().stream()
-        .filter(o -> !o.state().equals("CONFIRMED") && !o.state().equals("REJECTED"))
+        .filter(o -> !o.ended())
         .map(o -> o.po() + " is " + o.state()).toList();
     return result(3, "orders that have not ended: %d, expected 0".formatted(open.size()), true, open);
   }
@@ -100,6 +102,36 @@ final class Reconcile {
     unknown.forEach((sku, pieces) -> wrong.add(sku + ": " + pieces + " pieces confirmed, but there is no such stock"));
     return result(4, "SKUs where starting quantity = available + confirmed: %d of %d".formatted(
         facts.stock().size() - (wrong.size() - unknown.size()), facts.stock().size()), true, wrong);
+  }
+
+  /** Our own records of the bookings are not asked: they could be wrong in the same way as the orders. */
+  private static Result theCarrierAgrees(Facts facts) {
+    List<String> wrong = new ArrayList<>();
+    Map<String, String> states = facts.orders().stream().collect(Collectors.toMap(Order::po, Order::state));
+    Map<String, List<Booking>> bookings = facts.bookings().stream()
+        .collect(Collectors.groupingBy(b -> b.shipTo() + " " + b.poNumber(), TreeMap::new, Collectors.toList()));
+    facts.confirmedOrders().keySet().stream().filter(po -> !bookings.containsKey(po)).sorted()
+        .forEach(po -> wrong.add(po + " is CONFIRMED, but the carrier has no booking for it"));
+    bookings.forEach((po, booked) -> {
+      Map<String, Long> ordered = facts.confirmedOrders().get(po);
+      if (ordered == null) {
+        wrong.add("the carrier has booking %s for %s, which is %s".formatted(booked.getFirst().reference(), po,
+            states.getOrDefault(po, "no order of ours")));
+        return;
+      }
+      if (booked.size() > 1) {
+        wrong.add("the carrier has " + booked.size() + " bookings for " + po);
+      }
+      Map<String, Long> carried = booked.getFirst().pieces().entrySet().stream()
+          .collect(Collectors.toMap(Map.Entry::getKey, e -> (long) e.getValue()));
+      if (!carried.equals(ordered)) {
+        wrong.add("%s has pieces %s, but the carrier was asked for %s".formatted(po, new TreeMap<>(ordered),
+            new TreeMap<>(carried)));
+      }
+    });
+    return result(5, "confirmed orders %d, active bookings at the carrier %d, the same orders and pieces".formatted(
+        facts.confirmedOrders().size(), facts.bookings().size()),
+        facts.confirmedOrders().size() == facts.bookings().size(), wrong);
   }
 
   private static Result everyoneIsAnswered(Facts facts) {
@@ -137,7 +169,7 @@ final class Reconcile {
 
   /** Text when the answer is wrong. An order that is missing or still open is reported by check 2 or 3. */
   private static Optional<String> checkAnswer(Message message, Answer answer, Order order) {
-    if (order == null || !(order.state().equals("CONFIRMED") || order.state().equals("REJECTED"))) {
+    if (order == null || !order.ended()) {
       return Optional.empty();
     }
     boolean sameContent = order.content().equals(message.content());

@@ -1,23 +1,33 @@
 package dev.owenlee.edisaga.tools;
 
+import dev.owenlee.edisaga.carrier.CarrierControl;
+import dev.owenlee.edisaga.carrier.Faults;
+import dev.owenlee.edisaga.carrier.Numbers;
 import dev.owenlee.edisaga.edi.RetailerProfile;
 import dev.owenlee.edisaga.tools.Databases.Event;
 import dev.owenlee.edisaga.tools.Facts.Answer;
 import dev.owenlee.edisaga.tools.Facts.Message;
 import dev.owenlee.edisaga.tools.Facts.Order;
+import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 /** The commands behind {@code ./demo}. Exit code 0: fine, 1: something does not add up, 2: wrong use. */
 public final class DemoTools {
@@ -27,7 +37,9 @@ public final class DemoTools {
 
   private final DataFolder folder = new DataFolder(Path.of(setting("DEMO_DATA", "data")));
   private final String databaseHost = setting("DEMO_POSTGRES", "localhost:57432");
-  private final String kafka = setting("DEMO_KAFKA", "localhost:57092");
+  private final DeadLetters deadLetters = new DeadLetters(setting("DEMO_KAFKA", "localhost:57092"));
+  private final CarrierControl carrier = new CarrierControl(
+      URI.create(setting("DEMO_CARRIER", "http://localhost:8080")));
   private final Duration overdueAfter = Duration.parse(
       "PT" + setting("DEMO_OVERDUE_AFTER", "10m").toUpperCase());
 
@@ -77,17 +89,22 @@ public final class DemoTools {
     try {
       boolean fine = switch (command) {
         case "send" -> new DemoTools().send(Arguments.parse(rest,
-            Set.of("--pos", "--bad", "--seed", "--per-file", "--retailer")));
+            Set.of("--pos", "--bad", "--seed", "--per-file", "--retailer", "--cancel-in")));
         case "status" -> new DemoTools().status();
         case "show" -> new DemoTools().show(rest);
         case "reconcile" -> new DemoTools().reconcile(Arguments.parse(rest, Set.of("--wait")));
         case "expect" -> new DemoTools().expect(Arguments.parse(rest, Set.of("--wait")));
+        case "carrier" -> new DemoTools().carrier(rest);
+        case "dead-letters" -> new DemoTools().deadLetters(rest);
         default -> throw new IllegalArgumentException("unknown command '" + command + "'");
       };
       System.exit(fine ? 0 : 1);
     } catch (IllegalArgumentException e) {
       System.err.println(e.getMessage());
       System.exit(2);
+    } catch (UncheckedIOException e) {
+      System.err.println(e.getMessage());
+      System.exit(1);
     }
   }
 
@@ -99,23 +116,46 @@ public final class DemoTools {
     int bad = arguments.number("--bad", 0);
     Optional<RetailerProfile> only = Optional.ofNullable(arguments.options().get("--retailer"))
         .map(name -> RetailerProfile.valueOf(name.toUpperCase()));
-    var files = new OrderGenerator(arguments.number("--seed", 1), Instant.now())
+    Instant now = Instant.now();
+    int seed = arguments.number("--seed", 1);
+    Optional<Instant> cancelAt = arguments.options().containsKey("--cancel-in")
+        ? Optional.of(OrderGenerator.cancelDateIn(arguments.number("--cancel-in", 0), now, only)) : Optional.empty();
+    var files = cancelAt.map(date -> new OrderGenerator(seed, now, date)).orElseGet(() -> new OrderGenerator(seed, now))
         .files(orders, bad, arguments.number("--per-file", 50), only);
     folder.send(files);
     System.out.printf("%d orders, %d of them with a mistake, are in the inbox in %d files%n", orders, bad,
         files.size());
+    cancelAt.ifPresent(date -> System.out.println("Their cancel date is " + date));
     return true;
   }
 
+  private interface Question<T> {
+    T ask() throws Exception;
+  }
+
+  /** Empty when there is no answer soon, whatever the reason. The rest should be shown all the same. */
+  private static <T> CompletableFuture<Optional<T>> soon(Question<T> question) {
+    return CompletableFuture.supplyAsync(() -> {
+      try {
+        return Optional.of(question.ask());
+      } catch (Exception e) {
+        return Optional.<T>empty();
+      }
+    }, task -> Thread.ofVirtual().start(task)).completeOnTimeout(Optional.empty(), 6, TimeUnit.SECONDS);
+  }
+
+  /** Every number that status shows and expect compares. -1 when the carrier or Kafka cannot be reached. */
   private Map<String, Long> numbers() throws Exception {
+    var dead = soon(() -> deadLetters.count(Duration.ofSeconds(4)));
+    var carried = soon(carrier::numbers);
     try (Databases databases = new Databases(databaseHost)) {
       var files = databases.files();
       var messages = databases.messages();
       var orders = databases.orders();
       var answers = folder.answers();
+      Map<String, Long> states = orders.stream()
+          .collect(Collectors.groupingBy(Order::state, Collectors.counting()));
       long accepted = messages.stream().filter(Message::accepted).count();
-      long confirmed = orders.stream().filter(o -> o.state().equals("CONFIRMED")).count();
-      long rejected = orders.stream().filter(o -> o.state().equals("REJECTED")).count();
       long ordrspAccepted = answers.stream().filter(Answer::accepted).count();
       Map<String, Long> numbers = new LinkedHashMap<>();
       numbers.put("files", (long) files.size());
@@ -124,11 +164,20 @@ public final class DemoTools {
       numbers.put("refused", messages.size() - accepted);
       numbers.put("accepted", accepted);
       numbers.put("orders", (long) orders.size());
-      numbers.put("confirmed", confirmed);
-      numbers.put("rejected", rejected);
-      numbers.put("inProgress", orders.size() - confirmed - rejected);
+      for (String state : List.of("CONFIRMED", "REJECTED", "CANCELLED", "RESERVING", "BOOKING", "CANCELLING",
+          "RELEASING")) {
+        numbers.put(state.toLowerCase(Locale.ROOT), states.getOrDefault(state, 0L));
+      }
+      numbers.put("inProgress", orders.stream().filter(o -> !o.ended()).count());
+      numbers.put("shipmentsBooked", databases.shipmentsBooked());
+      Optional<Numbers> atTheCarrier = carried.join();
+      numbers.put("carrierBookings", atTheCarrier.map(Numbers::activeBookings).orElse(-1L));
+      numbers.put("carrierRepeats", atTheCarrier.map(Numbers::repeatedRequests).orElse(-1L));
+      numbers.put("carrierLate", atTheCarrier.map(Numbers::lateBookings).orElse(-1L));
+      numbers.put("carrierFailedCancels", atTheCarrier.map(Numbers::failedCancels).orElse(-1L));
       numbers.put("overdue", databases.overdue(overdueAfter));
-      numbers.put("deadLetters", DeadLetters.count(kafka));
+      numbers.put("needsAttention", databases.needAttention());
+      numbers.put("deadLetters", dead.join().orElse(-1L));
       numbers.put("contrl", (long) folder.contrls().size());
       numbers.put("ordrspAccepted", ordrspAccepted);
       numbers.put("ordrspRejected", answers.size() - ordrspAccepted);
@@ -136,16 +185,54 @@ public final class DemoTools {
     }
   }
 
+  private static void line(String title, Map<String, Long> numbers, String... names) {
+    System.out.printf("%-10s %s%n", title, Arrays.stream(names).map(name -> name + " " + numbers.get(name))
+        .collect(Collectors.joining("   ")));
+  }
+
   private boolean status() throws Exception {
     Map<String, Long> n = numbers();
-    System.out.printf("files      files %d   unreadable %d%n", n.get("files"), n.get("unreadable"));
-    System.out.printf("messages   messages %d   refused %d   accepted %d%n", n.get("messages"), n.get("refused"),
-        n.get("accepted"));
-    System.out.printf("orders     orders %d   confirmed %d   rejected %d   inProgress %d%n", n.get("orders"),
-        n.get("confirmed"), n.get("rejected"), n.get("inProgress"));
-    System.out.printf("answers    contrl %d   ordrspAccepted %d   ordrspRejected %d%n", n.get("contrl"),
-        n.get("ordrspAccepted"), n.get("ordrspRejected"));
-    System.out.printf("trouble    overdue %d   deadLetters %d%n", n.get("overdue"), n.get("deadLetters"));
+    line("files", n, "files", "unreadable");
+    line("messages", n, "messages", "refused", "accepted");
+    line("orders", n, "orders", "confirmed", "rejected", "cancelled", "inProgress");
+    line("on the way", n, "reserving", "booking", "cancelling", "releasing");
+    line("transport", n, "shipmentsBooked", "carrierBookings", "carrierRepeats", "carrierLate",
+        "carrierFailedCancels");
+    line("answers", n, "contrl", "ordrspAccepted", "ordrspRejected");
+    line("trouble", n, "overdue", "needsAttention", "deadLetters");
+    if (n.get("needsAttention") > 0) {
+      try (Databases databases = new Databases(databaseHost)) {
+        databases.firstThatNeedAttention().forEach(order -> System.out.println("           " + order));
+      }
+    }
+    if (n.get("carrierBookings") < 0) {
+      System.out.println("The carrier cannot be reached, so its numbers are not known");
+    }
+    if (n.get("deadLetters") < 0) {
+      System.out.println("Kafka cannot be reached, so the number of dead letters is not known");
+    }
+    return true;
+  }
+
+  private boolean carrier(List<String> words) {
+    if (!words.isEmpty()) {
+      carrier.set(Faults.parse(words));
+    }
+    System.out.println(carrier.faults());
+    System.out.println(carrier.numbers());
+    return true;
+  }
+
+  private boolean deadLetters(List<String> words) throws Exception {
+    if (words.isEmpty()) {
+      long number = deadLetters.list(message -> System.out.printf("%s  %s  %s%n    %s%n", message.topic(),
+          message.key(), message.at(), message.error()));
+      System.out.println(number + " dead letters");
+    } else if (words.equals(List.of("resend"))) {
+      System.out.println(deadLetters.resend() + " dead letters are back in the topic they came from");
+    } else {
+      throw new IllegalArgumentException("say dead-letters, or dead-letters resend");
+    }
     return true;
   }
 
@@ -172,7 +259,7 @@ public final class DemoTools {
   }
 
   private boolean reconcile(Arguments arguments) throws Exception {
-    Duration patience = Duration.ofSeconds(arguments.number("--wait", 120));
+    Duration patience = Duration.ofSeconds(arguments.number("--wait", 300));
     try (Databases databases = new Databases(databaseHost)) {
       Instant start = Instant.now();
       while (folder.waiting() + databases.unfinished() > 0) {
@@ -182,10 +269,16 @@ public final class DemoTools {
         }
         Thread.sleep(500);
       }
-      Facts facts = new Facts(folder.waiting(), folder.archive(), databases.files(),
-          databases.messages(), databases.orders(), databases.confirmedPieces(), databases.stock(),
-          folder.contrls(), folder.answers(), DeadLetters.count(kafka));
-      List<Reconcile.Result> results = Reconcile.check(facts);
+      List<Reconcile.Result> results = Reconcile.check(facts(databases));
+      if (onlyTheCarrierDisagrees(results) && !databases.comparedWithTheCarrier()) {
+        // It may have finished a booking after we cancelled it. Our next comparison with its list takes care of that.
+        System.out.println("The carrier has other bookings than we have orders, waiting for the next comparison");
+        while (!databases.comparedWithTheCarrier()
+            && Duration.between(start, Instant.now()).compareTo(patience) < 0) {
+          Thread.sleep(500);
+        }
+        results = Reconcile.check(facts(databases));
+      }
       for (Reconcile.Result result : results) {
         System.out.printf("%s  %d. %s%n", result.passed() ? "ok  " : "FAIL", result.number(), result.text());
         result.details().stream().limit(5).forEach(detail -> System.out.println("         " + detail));
@@ -199,34 +292,38 @@ public final class DemoTools {
     }
   }
 
+  private static boolean onlyTheCarrierDisagrees(List<Reconcile.Result> results) {
+    return results.stream().filter(r -> !r.passed()).map(Reconcile.Result::number).toList().equals(List.of(5));
+  }
+
+  private Facts facts(Databases databases) throws Exception {
+    return new Facts(folder.waiting(), folder.archive(), databases.files(), databases.messages(),
+        databases.orders(), databases.confirmedPieces(), databases.confirmedOrders(), carrier.bookings(),
+        databases.stock(), folder.contrls(), folder.answers(), deadLetters.count(Duration.ofSeconds(30)));
+  }
+
   private boolean expect(Arguments arguments) throws Exception {
-    Map<String, Long> expected = new LinkedHashMap<>();
-    for (String word : arguments.rest()) {
-      String[] parts = word.split("=", 2);
-      if (parts.length != 2) {
-        throw new IllegalArgumentException(word + " does not look like name=number");
-      }
-      expected.put(parts[0], (long) toNumber(parts[1]));
-    }
+    List<Expected> expected = arguments.rest().stream().map(Expected::parse).toList();
     Instant until = Instant.now().plusSeconds(arguments.number("--wait", 0));
     Map<String, Long> found = numbers();
-    for (String name : expected.keySet()) {
-      if (!found.containsKey(name)) {
-        throw new IllegalArgumentException(name + " is not one of " + found.keySet());
+    for (Expected one : expected) {
+      if (!found.containsKey(one.name())) {
+        throw new IllegalArgumentException(one.name() + " is not one of " + found.keySet());
       }
     }
-    while (!found.entrySet().containsAll(expected.entrySet()) && Instant.now().isBefore(until)) {
+    while (!allFit(expected, found) && Instant.now().isBefore(until)) {
       Thread.sleep(500);
       found = numbers();
     }
-    boolean fine = !expected.isEmpty();
-    for (var entry : expected.entrySet()) {
-      long actual = found.get(entry.getKey());
-      boolean same = actual == entry.getValue();
-      fine &= same;
-      System.out.printf("%s  %s = %d%s%n", same ? "ok  " : "FAIL", entry.getKey(), actual,
-          same ? "" : ", expected " + entry.getValue());
+    for (Expected one : expected) {
+      long actual = found.get(one.name());
+      System.out.printf("%s  %s = %d%s%n", one.fits(actual) ? "ok  " : "FAIL", one.name(), actual,
+          one.fits(actual) ? "" : ", expected " + one.number() + (one.orMore() ? " or more" : ""));
     }
-    return fine;
+    return !expected.isEmpty() && allFit(expected, found);
+  }
+
+  private static boolean allFit(List<Expected> expected, Map<String, Long> found) {
+    return expected.stream().allMatch(one -> one.fits(found.get(one.name())));
   }
 }

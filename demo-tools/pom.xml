@@ -18,6 +18,10 @@
       <artifactId>edi</artifactId>
     </dependency>
     <dependency>
+      <groupId>dev.owenlee.edisaga</groupId>
+      <artifactId>carrier-sim</artifactId>
+    </dependency>
+    <dependency>
       <groupId>org.apache.kafka</groupId>
       <artifactId>kafka-clients</artifactId>
     </dependency>

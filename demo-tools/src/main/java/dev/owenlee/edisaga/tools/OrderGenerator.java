@@ -26,10 +26,29 @@ final class OrderGenerator {
   private final Instant now;
   private final Instant cancelAt;
 
+  /** With a cancel date that nobody reaches: the day after tomorrow. */
   OrderGenerator(int seed, Instant now) {
+    this(seed, now, now.truncatedTo(ChronoUnit.DAYS).plus(2, ChronoUnit.DAYS));
+  }
+
+  OrderGenerator(int seed, Instant now, Instant cancelAt) {
     this.seed = seed;
     this.now = now;
-    this.cancelAt = now.truncatedTo(ChronoUnit.DAYS).plus(2, ChronoUnit.DAYS);
+    this.cancelAt = cancelAt;
+  }
+
+  /** The first full minute that is at least so many seconds away: our files do not say seconds. */
+  static Instant cancelDateIn(int seconds, Instant now, Optional<RetailerProfile> retailer) {
+    if (retailer.isEmpty() || retailer.get() == RetailerProfile.ORCHARD) {
+      throw new IllegalArgumentException(
+          "--cancel-in needs --retailer NORTHLINE or BAYSIDE, because ORCHARD writes whole days");
+    }
+    if (seconds < 0) {
+      throw new IllegalArgumentException("--cancel-in must not be below 0");
+    }
+    Instant earliest = now.plusSeconds(seconds);
+    Instant minute = earliest.truncatedTo(ChronoUnit.MINUTES);
+    return minute.equals(earliest) ? minute : minute.plus(1, ChronoUnit.MINUTES);
   }
 
   record OrderFile(RetailerProfile retailer, String name, String text) {}

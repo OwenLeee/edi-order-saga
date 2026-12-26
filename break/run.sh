@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
-# run.sh NAME|all
+# run.sh NAME...|all
 set -euo pipefail
 
 cd "$(dirname "$0")"
 all="bad-message same-file-twice same-po-two-files translator-stopped"
 
-case " $all all " in
-  *" ${1:-nothing} "*) ;;
-  *)
-    echo "say what to break: all, or one of: $all" >&2
-    exit 2
-    ;;
-esac
+names="$*"
+[ "$names" != all ] || names="$all"
+for name in ${names:-nothing}; do
+  case " $all " in
+    *" $name "*) ;;
+    *)
+      echo "say what to break: all, or some of: $all" >&2
+      exit 2
+      ;;
+  esac
+done
 
-if [ "$1" != all ]; then
+if [ $# -eq 1 ] && [ "$1" != all ]; then
   exec "./$1.sh"
 fi
 
 summary=""
 failed=0
-for name in $all; do
+for name in $names; do
   if "./$name.sh"; then
     summary="$summary  PASS $name
 "

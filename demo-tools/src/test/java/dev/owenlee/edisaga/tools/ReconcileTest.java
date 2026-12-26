@@ -2,6 +2,7 @@ package dev.owenlee.edisaga.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.owenlee.edisaga.carrier.Booking;
 import dev.owenlee.edisaga.tools.Facts.Answer;
 import dev.owenlee.edisaga.tools.Facts.ArchivedFile;
 import dev.owenlee.edisaga.tools.Facts.Message;
@@ -9,6 +10,7 @@ import dev.owenlee.edisaga.tools.Facts.Order;
 import dev.owenlee.edisaga.tools.Facts.ReceivedFile;
 import dev.owenlee.edisaga.tools.Facts.Stock;
 import dev.owenlee.edisaga.tools.Reconcile.Result;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -38,6 +40,8 @@ class ReconcileTest {
     List<Order> orders = new ArrayList<>(List.of(
         new Order("NORTHLINE", "A", "CONFIRMED", "content A"), new Order("NORTHLINE", "B", "REJECTED", "content B")));
     Map<String, Long> confirmedPieces = new HashMap<>(Map.of("HA-1001", 24L));
+    Map<String, Map<String, Long>> confirmedOrders = new HashMap<>(Map.of("NORTHLINE A", Map.of("HA-1001", 24L)));
+    List<Booking> bookings = new ArrayList<>(List.of(booking("CR-1", "A", 24)));
     List<Stock> stock = new ArrayList<>(List.of(new Stock("HA-1001", 100, 76), new Stock("HA-1002", 100, 100)));
     List<Long> contrls = new ArrayList<>(List.of(1L, 2L, 3L));
     List<Answer> answers = new ArrayList<>(List.of(
@@ -49,9 +53,15 @@ class ReconcileTest {
       List<ArchivedFile> archive = new ArrayList<>(cameAgain);
       messagesInArchive.forEach((receipt, count) -> archive.add(
           new ArchivedFile(receipt, false, otherHash.getOrDefault(receipt, "hash " + receipt), count)));
-      return new Facts(waiting, archive, files, messages, orders, confirmedPieces, stock, contrls,
+      return new Facts(waiting, archive, files, messages, orders, confirmedPieces,
+          confirmedOrders, bookings, stock, contrls,
           answers, deadLetters);
     }
+  }
+
+  private static Booking booking(String reference, String poNumber, int pieces) {
+    return new Booking("key of " + reference, reference, "NORTHLINE", poNumber, Map.of("HA-1001", pieces),
+        Instant.EPOCH);
   }
 
   /** Changes one thing and returns the text of the only check that fails. */
@@ -65,7 +75,7 @@ class ReconcileTest {
 
   @Test
   void numbersThatAgreePassEveryCheck() {
-    assertThat(Reconcile.check(new Draft().facts())).extracting(Result::number).containsExactly(1, 2, 3, 4, 6, 7);
+    assertThat(Reconcile.check(new Draft().facts())).extracting(Result::number).containsExactly(1, 2, 3, 4, 5, 6, 7);
     assertThat(Reconcile.check(new Draft().facts())).allMatch(Result::passed);
   }
 
@@ -113,6 +123,29 @@ class ReconcileTest {
   void stockThatDoesNotAddUp() {
     assertThat(failure(4, d -> d.stock.set(0, new Stock("HA-1001", 100, 52)))).contains("HA-1001", "100", "76");
     assertThat(failure(4, d -> d.confirmedPieces.put("HA-7777", 5L))).contains("HA-7777");
+  }
+
+  @Test
+  void bookingsThatDoNotBelongToTheConfirmedOrders() {
+    assertThat(failure(5, d -> d.bookings.clear())).contains("1", "0", "NORTHLINE A", "no booking");
+    assertThat(failure(5, d -> d.bookings.add(booking("CR-2", "B", 5)))).as("one too many")
+        .contains("CR-2", "NORTHLINE B", "REJECTED");
+    assertThat(failure(5, d -> d.bookings.add(booking("CR-2", "Z", 5)))).contains("NORTHLINE Z", "no order of ours");
+    assertThat(failure(5, d -> d.bookings.add(booking("CR-2", "A", 24)))).as("two for one order")
+        .contains("2 bookings for NORTHLINE A");
+    assertThat(failure(5, d -> d.bookings.set(0, booking("CR-1", "A", 23)))).as("other pieces")
+        .contains("NORTHLINE A", "24", "23");
+  }
+
+  @Test
+  void aCancelledOrderIsAnEndAndItsAnswerIsNo() {
+    Consumer<Draft> cancelled = d -> d.orders.set(1, new Order("NORTHLINE", "B", "CANCELLED", "content B"));
+    Draft draft = new Draft();
+    cancelled.accept(draft);
+    assertThat(Reconcile.check(draft.facts())).allMatch(Result::passed);
+
+    assertThat(failure(6, cancelled.andThen(d -> d.answers.set(1, new Answer("NORTHLINE", "000001-0002", true)))))
+        .contains("000001-0002", "CANCELLED", "'accepted'");
   }
 
   @Test

@@ -24,7 +24,7 @@ x-service: &service
 services:
   postgres:
     image: postgres:17
-    mem_limit: 256m
+    mem_limit: 384m
     environment:
       POSTGRES_HOST_AUTH_METHOD: trust      # no password anywhere; the port is open to this machine only
     ports:
@@ -84,6 +84,9 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/orders
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      EDISAGA_SAGA_FIRST_RETRY: ${DEMO_FIRST_RETRY:-30s}
+      EDISAGA_SAGA_LONGEST_RETRY: ${DEMO_LONGEST_RETRY:-5m}
+      EDISAGA_SAGA_REPLY_DUE: ${DEMO_REPLY_DUE:-10m}
 
   inventory:
     <<: *service
@@ -91,6 +94,36 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/inventory
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+  # It does not wait for the carrier: that is another company's system, and may be down at any time.
+  shipment:
+    <<: *service
+    build: { context: ., target: shipment }
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/shipment
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_KAFKA_CONSUMER_MAX_POLL_INTERVAL: ${DEMO_MAX_POLL:-5m}
+      EDISAGA_CARRIER_URL: http://carrier-sim:8080
+      EDISAGA_CARRIER_CHECK_EVERY: ${DEMO_CARRIER_CHECK:-1m}
+
+  # Plays the outside carrier. Its bookings are in a volume, because a real one does not forget them either.
+  carrier-sim:
+    restart: on-failure
+    mem_limit: 192m
+    build: { context: ., target: carrier-sim }
+    volumes:
+      - carrier:/journal
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080 &&
+          printf 'GET /health HTTP/1.0\r\n\r\n' >&3 && grep -q '"status":"UP"' <&3
+      interval: 3s
+      timeout: 3s
+      retries: 40
 
   tools:
     build: { context: ., target: tools }
@@ -100,6 +133,7 @@ services:
       DEMO_DATA: /data
       DEMO_POSTGRES: postgres:5432
       DEMO_KAFKA: kafka:9092
+      DEMO_CARRIER: http://carrier-sim:8080
       DEMO_OVERDUE_AFTER: ${DEMO_OVERDUE_AFTER:-10m}
     volumes:
       - ./data:/data
@@ -125,3 +159,4 @@ services:
 volumes:
   postgres:
   kafka:
+  carrier:

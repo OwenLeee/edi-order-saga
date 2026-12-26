@@ -8,17 +8,21 @@ usage() {
   cat <<'TEXT'
 ./demo up                              build and start; returns when every service is healthy
 ./demo down [--images]                 remove this project's containers, volumes and data/ (and its built images)
-./demo send --pos N [--bad N] [--seed N] [--per-file N] [--retailer NAME]
-                                       write order files into the inbox (default: seed 1, 50 per file, 3 retailers)
+./demo send --pos N [--bad N] [--seed N] [--per-file N] [--retailer NAME] [--cancel-in SECONDS]
+                                       write order files into the inbox (default: seed 1, 50 per file, 3 retailers);
+                                       --cancel-in: their cancel date is the first full minute so far away
 ./demo status                          the numbers
 ./demo show RETAILER PO                what happened to one order
-./demo reconcile [--wait SECONDS]      prove that nothing was lost or done twice (waits up to 120 seconds)
+./demo reconcile [--wait SECONDS]      prove that nothing was lost or done twice (waits up to 300 seconds)
 ./demo expect [--wait SECONDS] name=number ...
-                                       compare with the numbers of status
+                                       compare with the numbers of status; name=5+ means at least 5
+./demo carrier [normal | name=value ...]
+                                       tell the carrier to misbehave, or see what it was told, and its numbers
+./demo dead-letters [resend]           list the messages nobody could handle, or send them back
 ./demo translator stop|start           stop or start the translation of orders
 ./demo logs [SERVICE]                  follow the logs
 ./demo ui                              start Kafka UI
-./demo break NAME|all                  break something on purpose and check that nothing is lost
+./demo break NAME...|all               break something on purpose and check that nothing is lost
 TEXT
 }
 
@@ -46,7 +50,7 @@ case "$command" in
   up)
     mkdir -p data
     # One after the other: the first one builds everything, the others find it in the cache.
-    for program in edi-gateway order inventory tools; do
+    for program in edi-gateway order inventory shipment carrier-sim tools; do
       echo "Building $program"
       compose --profile tools build --quiet "$program"
     done
@@ -67,7 +71,7 @@ case "$command" in
     fi
     rm -rf data
     ;;
-  send | status | show | reconcile | expect)
+  send | status | show | reconcile | expect | carrier | dead-letters)
     tools "$command" "$@"
     ;;
   translator)

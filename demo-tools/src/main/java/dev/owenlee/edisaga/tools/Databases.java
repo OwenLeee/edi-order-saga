@@ -28,11 +28,13 @@ final class Databases implements AutoCloseable {
   private final Connection gateway;
   private final Connection orders;
   private final Connection inventory;
+  private final Connection shipment;
 
   Databases(String host) throws SQLException {
     gateway = DriverManager.getConnection("jdbc:postgresql://" + host + "/gateway", "demo_reader", "");
     orders = DriverManager.getConnection("jdbc:postgresql://" + host + "/orders", "demo_reader", "");
     inventory = DriverManager.getConnection("jdbc:postgresql://" + host + "/inventory", "demo_reader", "");
+    shipment = DriverManager.getConnection("jdbc:postgresql://" + host + "/shipment", "demo_reader", "");
   }
 
   private interface RowReader<T> {
@@ -90,6 +92,43 @@ final class Databases implements AutoCloseable {
     return pieces;
   }
 
+  /** Pieces per SKU of each CONFIRMED order. */
+  Map<String, Map<String, Long>> confirmedOrders() throws SQLException {
+    Map<String, Map<String, Long>> confirmed = new HashMap<>();
+    query(orders, """
+            select retailer || ' ' || po_number, line.sku, sum(line.quantity)
+            from purchase_order, jsonb_to_recordset(lines) as line(sku text, quantity bigint)
+            where state = 'CONFIRMED' group by 1, 2""",
+        row -> confirmed.computeIfAbsent(row.getString(1), po -> new HashMap<>())
+            .put(row.getString(2), row.getLong(3)));
+    return confirmed;
+  }
+
+  long needAttention() throws SQLException {
+    return count(orders, "purchase_order where needs_attention_since is not null");
+  }
+
+  /** The first five, those that wait longest first. */
+  List<String> firstThatNeedAttention() throws SQLException {
+    return query(orders, """
+            select retailer || ' ' || po_number || ' is ' || state from purchase_order
+            where needs_attention_since is not null order by needs_attention_since, id limit 5""",
+        row -> row.getString(1));
+  }
+
+  /** What our own shipment service believes. */
+  long shipmentsBooked() throws SQLException {
+    return count(shipment, "shipment where status = 'BOOKED'");
+  }
+
+  /** True when the shipment service has compared its records with the carrier's list since the last order ended. */
+  boolean comparedWithTheCarrier() throws SQLException {
+    OffsetDateTime lastEnd = query(orders,
+        "select coalesce(max(updated_at), '-infinity') from purchase_order",
+        row -> row.getObject(1, OffsetDateTime.class)).getFirst();
+    return count(shipment, "carrier_check where started_at > ?", lastEnd) > 0;
+  }
+
   List<Stock> stock() throws SQLException {
     return query(inventory, "select sku, starting_quantity, available from stock order by sku",
         row -> new Stock(row.getString(1), row.getInt(2), row.getInt(3)));
@@ -107,7 +146,7 @@ final class Databases implements AutoCloseable {
   long unfinished() throws SQLException {
     return overdue(Duration.ZERO)
         + count(gateway, "reply_file where written_at is null or write_again")
-        + count(orders, "purchase_order where state not in ('CONFIRMED', 'REJECTED')")
+        + count(orders, "purchase_order where state not in ('CONFIRMED', 'REJECTED', 'CANCELLED')")
         + count(orders, "awaiting_answer");
   }
 
@@ -144,8 +183,8 @@ final class Databases implements AutoCloseable {
 
   @Override
   public void close() throws SQLException {
-    try (gateway; orders; inventory) {
-      // closes all three, also when one of them fails
+    try (gateway; orders; inventory; shipment) {
+      // closes all of them, also when one of them fails
     }
   }
 }
