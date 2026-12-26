@@ -20,6 +20,7 @@
     <module>contracts</module>
     <module>messaging</module>
     <module>edi</module>
+    <module>carrier-sim</module>
     <module>edi-gateway</module>
     <module>order</module>
     <module>inventory</module>
@@ -47,6 +48,11 @@
       <dependency>
         <groupId>dev.owenlee.edisaga</groupId>
         <artifactId>edi</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>dev.owenlee.edisaga</groupId>
+        <artifactId>carrier-sim</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

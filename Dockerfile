@@ -9,6 +9,7 @@ COPY .mvn .mvn
 COPY contracts/pom.xml contracts/
 COPY messaging/pom.xml messaging/
 COPY edi/pom.xml edi/
+COPY carrier-sim/pom.xml carrier-sim/
 COPY edi-gateway/pom.xml edi-gateway/
 COPY order/pom.xml order/
 COPY inventory/pom.xml inventory/
